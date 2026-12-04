@@ -19,3 +19,13 @@ export const generateCoverLetter = (id: string) =>
     followup_email: string
     event: { event_id: string; event_type: string }
   }>(`/applications/${id}/cover-letter`).then((r) => r.data)
+
+export const getApplicationPackage = (id: string) =>
+  api.get<{
+    job: { company: string; title: string; location: string; source_url: string }
+    resume_versions: Array<{ version_id: string; name: string; content: string; updated_at: string }>
+    cover_letter: string
+    followup_email: string
+    letter_source: string
+    checklist: Array<{ item: string; done: boolean }>
+  }>(`/applications/${id}/package`).then((r) => r.data)

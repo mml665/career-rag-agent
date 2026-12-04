@@ -54,6 +54,7 @@ MOCK_INTERVIEW_TYPES = {
     "english",
     "mixed",
 }
+MOCK_INTERVIEW_MODES = {"candidate", "interviewer"}
 APPLICATION_EVENT_TYPES = {
     "status_change": "状态变更",
     "interview": "面试轮次",
@@ -242,6 +243,8 @@ class MockInterview:
     total_score: float | None = None
     report: dict = field(default_factory=dict)
     summary: str = ""
+    mode: str = "candidate"
+    candidate_name: str = ""
     created_at: str = ""
     updated_at: str = ""
 
@@ -1042,9 +1045,12 @@ class CareerStore:
         target_role: str = "",
         interview_type: str = "technical",
         question_ids: list | None = None,
+        mode: str = "candidate",
     ) -> MockInterview:
         if interview_type not in MOCK_INTERVIEW_TYPES:
             raise ValueError(f"不支持的面试类型：{interview_type}")
+        if mode not in MOCK_INTERVIEW_MODES:
+            raise ValueError(f"不支持的面试模式：{mode}")
         now = self._timestamp()
         record = MockInterview(
             interview_id=self._new_id("mi"),
@@ -1052,6 +1058,7 @@ class CareerStore:
             target_role=target_role,
             interview_type=interview_type,
             question_ids=question_ids or [],
+            mode=mode,
             created_at=now,
             updated_at=now,
         )
@@ -1066,10 +1073,15 @@ class CareerStore:
         data = self._db.get_mock_interview(interview_id)
         return MockInterview(**data) if data else None
 
-    def list_mock_interviews(self, limit: int = 50) -> list[MockInterview]:
+    def list_mock_interviews(
+        self, limit: int = 50, mode: str = ""
+    ) -> list[MockInterview]:
         if not self._db:
             return []
-        return [MockInterview(**item) for item in self._db.list_mock_interviews(limit)]
+        items = [MockInterview(**item) for item in self._db.list_mock_interviews(limit)]
+        if mode:
+            items = [item for item in items if item.mode == mode]
+        return items
 
     def update_mock_interview(
         self,
@@ -1081,6 +1093,8 @@ class CareerStore:
         total_score: float | None = None,
         report: dict | None = None,
         summary: str | None = None,
+        mode: str | None = None,
+        candidate_name: str | None = None,
     ) -> MockInterview | None:
         if not self._db:
             return None
@@ -1090,6 +1104,10 @@ class CareerStore:
         updates = {"updated_at": self._timestamp()}
         if status is not None:
             updates["status"] = status
+        if mode is not None:
+            updates["mode"] = mode
+        if candidate_name is not None:
+            updates["candidate_name"] = candidate_name
         if current_index is not None:
             updates["current_index"] = current_index
         if question_ids is not None:
@@ -1109,6 +1127,36 @@ class CareerStore:
         if not self._db:
             return False
         return self._db.delete_mock_interview(interview_id)
+
+    def update_mock_interview_turn(
+        self,
+        turn_id: str,
+        answer: str | None = None,
+        scores: dict | None = None,
+        feedback: str | None = None,
+        highlights: list | None = None,
+        improvements: list | None = None,
+    ) -> MockInterviewTurn | None:
+        if not self._db:
+            return None
+        current = self._db.get_mock_interview_turn(turn_id)
+        if not current:
+            return None
+        updates: dict = {}
+        if answer is not None:
+            updates["answer"] = answer
+        if scores is not None:
+            updates["scores"] = scores
+        if feedback is not None:
+            updates["feedback"] = feedback
+        if highlights is not None:
+            updates["highlights"] = highlights
+        if improvements is not None:
+            updates["improvements"] = improvements
+        if not updates:
+            return MockInterviewTurn(**current)
+        self._db.update_mock_interview_turn(turn_id, updates)
+        return MockInterviewTurn(**{**current, **updates})
 
     # ---- Mock interview turns ----
 

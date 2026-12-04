@@ -446,3 +446,51 @@ class VoiceAnswerResponse(BaseModel):
 
 class VoiceSpeakRequest(BaseModel):
     text: str
+
+
+# ---- Interviewer space ----
+
+class InterviewerAuthRequest(BaseModel):
+    passcode: str
+
+
+class InterviewerSessionCreate(BaseModel):
+    candidate_name: str = ""
+    target_role: str = ""
+    interview_type: str = "mixed"
+    count: int = 5
+    question_ids: list = []
+
+
+class InterviewerTurnCreate(BaseModel):
+    question: str
+    answer: str = ""
+    interviewer_score: float | None = None
+    note: str = ""
+
+
+class InterviewerScoreRequest(BaseModel):
+    score: float
+    note: str = ""
+
+
+class InterviewerSessionResponse(BaseModel):
+    interview_id: str
+    candidate_name: str = ""
+    target_role: str = ""
+    interview_type: str = "mixed"
+    status: str = "in_progress"
+    mode: str = "interviewer"
+    question_ids: list = []
+    total_score: float | None = None
+    summary: str = ""
+    report: dict = {}
+    created_at: str = ""
+    updated_at: str = ""
+
+
+# ---- Job radar ----
+
+class RadarSettingsUpdate(BaseModel):
+    keywords: list[str] = []
+    sources: dict = {}

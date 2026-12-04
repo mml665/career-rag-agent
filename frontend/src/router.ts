@@ -11,6 +11,8 @@ const routes = [
   { path: '/mock-interview', name: 'mock-interview', component: () => import('@/views/MockInterviewView.vue'), meta: { title: '模拟面试', icon: 'Microphone' } },
   { path: '/live-assist', name: 'live-assist', component: () => import('@/views/LiveAssistView.vue'), meta: { title: '实时提词器', icon: 'MagicStick' } },
   { path: '/workspace', name: 'workspace', component: () => import('@/views/WorkspaceView.vue'), meta: { title: '求职工作台', icon: 'DataBoard' } },
+  { path: '/job-radar', name: 'job-radar', component: () => import('@/views/JobRadarView.vue'), meta: { title: '岗位雷达', icon: 'Aim' } },
+  { path: '/interviewer-space', name: 'interviewer-space', component: () => import('@/views/InterviewerSpaceView.vue'), meta: { title: '面试官工作台', icon: 'Suitcase' } },
   { path: '/library', name: 'library', component: () => import('@/views/LibraryView.vue'), meta: { title: '参考资料库', icon: 'Collection' } },
   { path: '/agent', name: 'agent', component: () => import('@/views/AgentView.vue'), meta: { title: '智能助手', icon: 'ChatDotRound' } },
 ]

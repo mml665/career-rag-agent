@@ -477,6 +477,185 @@ class CoverLetterTests(InterviewApiTestBase):
         self.assertEqual(response.status_code, 404)
 
 
+# ---- 双空间：面试官空间 / 岗位雷达 / 投递包 ----
+
+
+class InterviewerSpaceTests(InterviewApiTestBase):
+    def setUp(self):
+        super().setUp()
+        self.token = self.client.post(
+            "/api/interviewer/auth", json={"passcode": "interviewer2026"}
+        ).json()["token"]
+        self.headers = {"X-Interviewer-Token": self.token}
+
+    def test_auth_wrong_passcode(self):
+        response = self.client.post(
+            "/api/interviewer/auth", json={"passcode": "wrong"}
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_endpoints_require_token(self):
+        response = self.client.get("/api/interviewer/overview")
+        self.assertEqual(response.status_code, 401)
+
+    def test_session_flow_with_scoring(self):
+        # 创建面试官会话（题库为空 → AI 生成降级题目）
+        session = self.client.post(
+            "/api/interviewer/sessions",
+            json={
+                "candidate_name": "张三",
+                "target_role": "AI工程师",
+                "interview_type": "technical",
+                "count": 3,
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(session.status_code, 200)
+        data = session.json()
+        self.assertEqual(data["mode"], "interviewer")
+        self.assertEqual(data["candidate_name"], "张三")
+        self.assertEqual(len(data["question_ids"]), 3)
+        iid = data["interview_id"]
+
+        # 记录一轮问答 + 人工评分
+        turn = self.client.post(
+            f"/api/interviewer/sessions/{iid}/turns",
+            json={
+                "question": "介绍一下 RAG 的召回流程",
+                "answer": "先混合检索再重排",
+                "interviewer_score": 8,
+                "note": "条理清晰",
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(turn.status_code, 200)
+        self.assertEqual(turn.json()["scores"]["interviewer"], 8)
+
+        # 打分接口回写会话总分
+        scored = self.client.post(
+            f"/api/interviewer/sessions/{iid}/turns/{turn.json()['turn_id']}/score",
+            json={"score": 9, "note": "补充了细节"},
+            headers=self.headers,
+        )
+        self.assertEqual(scored.status_code, 200)
+        self.assertEqual(scored.json()["session_total"], 9.0)
+
+        # 结束会话 → 生成报告
+        done = self.client.post(
+            f"/api/interviewer/sessions/{iid}/complete", headers=self.headers
+        )
+        self.assertEqual(done.status_code, 200)
+        report = done.json()
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["report"]["interviewer_avg"], 9.0)
+        self.assertTrue(report["summary"])
+
+        # 概览中出现在官方面试列表
+        overview = self.client.get(
+            "/api/interviewer/overview", headers=self.headers
+        ).json()
+        self.assertTrue(
+            any(s["interview_id"] == iid for s in overview["official_sessions"])
+        )
+
+    def test_question_bank_management(self):
+        created = self.client.post(
+            "/api/interviewer/questions",
+            json={"question": "讲讲你对向量数据库的理解", "category": "technical"},
+            headers=self.headers,
+        )
+        self.assertEqual(created.status_code, 200)
+        qid = created.json()["question_id"]
+
+        listed = self.client.get(
+            "/api/interviewer/questions", headers=self.headers
+        ).json()
+        self.assertTrue(any(q["question_id"] == qid for q in listed))
+
+        deleted = self.client.delete(
+            f"/api/interviewer/questions/{qid}", headers=self.headers
+        )
+        self.assertEqual(deleted.status_code, 200)
+
+
+class JobRadarTests(unittest.TestCase):
+    def _radar(self, tmpdir):
+        from job_radar import JobRadar
+
+        return JobRadar(Path(tmpdir) / "radar.json")
+
+    def test_settings_roundtrip(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            radar = self._radar(tmpdir)
+            settings = radar.update_settings(
+                keywords=["python"], sources={"remoteok": False}
+            )
+            self.assertEqual(settings["keywords"], ["python"])
+            self.assertFalse(settings["sources"]["remoteok"])
+
+    def test_parse_rss(self):
+        from job_radar import _parse_rss
+
+        xml = (
+            "<rss><channel><item>"
+            "<title>Acme Corp: Senior Python Engineer</title>"
+            "<link>https://example.com/1</link>"
+            "<description>&lt;p&gt;Build things&lt;/p&gt;</description>"
+            "<pubDate>Tue, 01 Dec 2026</pubDate>"
+            "</item></channel></rss>"
+        )
+        items = _parse_rss(xml, "weworkremotely")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["company"], "Acme Corp")
+        self.assertEqual(items[0]["title"], "Senior Python Engineer")
+        self.assertIn("Build things", items[0]["description"])
+        self.assertNotIn("<", items[0]["description"])
+
+    def test_keyword_filter(self):
+        from job_radar import _match_keywords
+
+        self.assertTrue(
+            _match_keywords({"title": "Python Dev", "description": ""}, ["python"])
+        )
+        self.assertFalse(
+            _match_keywords({"title": "Designer", "description": "Figma"}, ["rust"])
+        )
+
+
+class ApplicationPackageTests(InterviewApiTestBase):
+    def test_package_endpoint(self):
+        job = self.client.post(
+            "/api/jobs",
+            json={
+                "company": "示例科技",
+                "title": "AI工程师",
+                "raw_description": "负责大模型应用开发",
+                "source_url": "https://example.com/job",
+            },
+        ).json()
+        app = self.client.post(
+            "/api/applications",
+            json={"job_id": job["job_id"], "status": "planned"},
+        ).json()
+
+        response = self.client.get(f"/api/applications/{app['application_id']}/package")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["job"]["company"], "示例科技")
+        self.assertEqual(data["job"]["source_url"], "https://example.com/job")
+        self.assertTrue(data["cover_letter"])
+        self.assertIn("主题", data["followup_email"])
+        self.assertTrue(data["checklist"])
+        # 再次请求应命中缓存，不再重新生成
+        second = self.client.get(f"/api/applications/{app['application_id']}/package")
+        self.assertEqual(second.json()["letter_source"], "cached")
+
+    def test_package_404(self):
+        response = self.client.get("/api/applications/not-exist/package")
+        self.assertEqual(response.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

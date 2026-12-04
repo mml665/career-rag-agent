@@ -432,3 +432,45 @@ body {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* ---- 双空间身份切换 ---- */
+.role-switch {
+  display: flex;
+  gap: 4px;
+  margin: 0 12px 6px;
+  padding: 3px;
+  background: var(--color-bg-subtle, #f1f3f7);
+  border-radius: 9px;
+}
+
+.role-switch.collapsed {
+  flex-direction: column;
+  margin: 0 8px 6px;
+  padding: 4px;
+}
+
+.role-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.role-switch.collapsed .role-btn { padding: 6px 0; }
+
+.role-btn.active {
+  background: #fff;
+  color: var(--el-color-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}

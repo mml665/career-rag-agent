@@ -3,7 +3,7 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listJobs, getAtsReport } from '@/api/jobs'
 import { listResumeVersions } from '@/api/resume'
-import { listApplications, addApplication, updateApplication, deleteApplication, generateCoverLetter } from '@/api/applications'
+import { listApplications, addApplication, updateApplication, deleteApplication, generateCoverLetter, getApplicationPackage } from '@/api/applications'
 import { listAnalyses } from '@/api/analyses'
 import { listApplicationEvents, addApplicationEvent, deleteApplicationEvent, getFollowUps } from '@/api/interviews'
 import type { JobPosting, ResumeVersion, ApplicationRecord, MatchAnalysis, ApplicationEvent, FollowUpItem, AtsReport } from '@/api/types'
@@ -161,6 +161,34 @@ async function handleCoverLetter(id: string) {
   } finally { letterLoading.value = false }
 }
 
+// ---- 半自动投递包 ----
+const packageDialog = ref(false)
+const packageLoading = ref(false)
+const packageData = ref<{
+  job: { company: string; title: string; location: string; source_url: string }
+  resume_versions: Array<{ version_id: string; name: string; content: string; updated_at: string }>
+  cover_letter: string
+  followup_email: string
+  letter_source: string
+  checklist: Array<{ item: string; done: boolean }>
+} | null>(null)
+
+async function openPackage(id: string) {
+  packageDialog.value = true
+  packageLoading.value = true
+  try {
+    packageData.value = await getApplicationPackage(id)
+  } finally {
+    packageLoading.value = false
+  }
+}
+
+function openJobUrl() {
+  if (packageData.value?.job.source_url) {
+    window.open(packageData.value.job.source_url, '_blank')
+  }
+}
+
 async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text)
@@ -237,6 +265,7 @@ async function copyText(text: string) {
           <el-button type="primary" size="small" text @click="openEvents(row.application_id)">事件</el-button>
           <el-button type="warning" size="small" text @click="openAts(row.job_id)">ATS</el-button>
           <el-button type="success" size="small" text @click="handleCoverLetter(row.application_id)">求职信</el-button>
+          <el-button type="info" size="small" text @click="openPackage(row.application_id)">投递包</el-button>
           <el-button type="danger" size="small" text @click="handleDelete(row.application_id)">删除</el-button>
         </template>
       </el-table-column>
@@ -319,6 +348,52 @@ async function copyText(text: string) {
     </template>
   </el-dialog>
 
+  <!-- 半自动投递包 -->
+  <el-dialog v-model="packageDialog" title="半自动投递包" width="700px">
+    <div v-if="packageLoading" style="text-align:center;padding:30px">正在聚合投递材料...</div>
+    <template v-else-if="packageData">
+      <div class="pkg-job">
+        <strong>{{ packageData.job.company }} · {{ packageData.job.title }}</strong>
+        <el-button
+          v-if="packageData.job.source_url"
+          size="small"
+          type="primary"
+          plain
+          style="margin-left:12px"
+          @click="openJobUrl"
+        >打开投递页</el-button>
+      </div>
+
+      <h4>投递清单</h4>
+      <ul class="pkg-checklist">
+        <li v-for="(c, i) in packageData.checklist" :key="i" :class="{ done: c.done }">
+          {{ c.done ? '✅' : '⬜' }} {{ c.item }}
+        </li>
+      </ul>
+
+      <h4>简历版本（{{ packageData.resume_versions.length }}）</h4>
+      <template v-if="packageData.resume_versions.length">
+        <div v-for="v in packageData.resume_versions" :key="v.version_id" class="pkg-resume">
+          <strong>{{ v.name }}</strong>
+          <el-button size="small" text type="primary" @click="copyText(v.content)">复制</el-button>
+        </div>
+      </template>
+      <p v-else class="empty-hint">该岗位还没有定制简历版本，可先到「简历定制」页生成</p>
+
+      <h4>求职信 <el-tag size="small" type="info">{{ packageData.letter_source === 'cached' ? '复用已生成' : '新生成' }}</el-tag></h4>
+      <div class="letter-body">{{ packageData.cover_letter }}</div>
+      <div style="text-align:right;margin-top:6px">
+        <el-button size="small" @click="copyText(packageData.cover_letter)">复制求职信</el-button>
+      </div>
+
+      <h4 style="margin-top:18px">跟进邮件草稿</h4>
+      <div class="letter-body">{{ packageData.followup_email }}</div>
+      <div style="text-align:right;margin-top:6px">
+        <el-button size="small" @click="copyText(packageData.followup_email)">复制邮件</el-button>
+      </div>
+    </template>
+  </el-dialog>
+
   <!-- ATS 关键词缺口报告 -->
   <el-dialog v-model="atsDialog" title="ATS 关键词缺口报告" width="620px">
     <div v-if="atsLoading" style="text-align:center;padding:20px"><el-icon class="is-loading">加载中...</el-icon></div>
@@ -368,4 +443,11 @@ async function copyText(text: string) {
   max-height: 260px;
   overflow-y: auto;
 }
+</style>
+<style scoped>
+.pkg-job { display: flex; align-items: center; margin-bottom: 6px; }
+.pkg-checklist { list-style: none; padding: 0; margin: 6px 0; font-size: 13px; }
+.pkg-checklist li { padding: 2px 0; color: var(--el-text-color-secondary); }
+.pkg-checklist li.done { color: var(--el-text-color-primary); }
+.pkg-resume { display: flex; align-items: center; justify-content: space-between; background: var(--el-fill-color-light); border-radius: 6px; padding: 6px 10px; margin-bottom: 6px; font-size: 13px; }
 </style>

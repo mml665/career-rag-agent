@@ -225,6 +225,8 @@ CREATE TABLE IF NOT EXISTS mock_interviews (
     total_score REAL,
     report TEXT NOT NULL DEFAULT '{}',
     summary TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'candidate',
+    candidate_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
 );
@@ -285,6 +287,8 @@ class Database:
             conn.executescript(_SCHEMA_SQL)
             self._ensure_column(conn, "match_analyses", "suggestion_cards", "TEXT NOT NULL DEFAULT '[]'")
             self._ensure_column(conn, "match_analyses", "risk_flags", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "mock_interviews", "mode", "TEXT NOT NULL DEFAULT 'candidate'")
+            self._ensure_column(conn, "mock_interviews", "candidate_name", "TEXT NOT NULL DEFAULT ''")
 
     @staticmethod
     def _ensure_column(
@@ -741,6 +745,16 @@ class Database:
                 (interview_id,),
             ).fetchall()
             return [self._row_to_dict("mock_interview_turns", dict(r)) for r in rows]
+
+    def get_mock_interview_turn(self, turn_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM mock_interview_turns WHERE turn_id = ?", (turn_id,)
+            ).fetchone()
+            return self._row_to_dict("mock_interview_turns", dict(row)) if row else None
+
+    def update_mock_interview_turn(self, turn_id: str, data: dict) -> dict | None:
+        return self._update("mock_interview_turns", "turn_id", turn_id, data)
 
     # ---- Application events ----
 

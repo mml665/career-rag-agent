@@ -56,6 +56,8 @@ def create_app() -> FastAPI:
         history,
         interviews,
         workspace,
+        interviewer,
+        radar,
     )
 
     app.include_router(profile.router, prefix="/api")
@@ -67,6 +69,8 @@ def create_app() -> FastAPI:
     app.include_router(library.router, prefix="/api")
     app.include_router(history.router, prefix="/api")
     app.include_router(interviews.router, prefix="/api")
+    app.include_router(interviewer.router, prefix="/api")
+    app.include_router(radar.router, prefix="/api")
     app.include_router(workspace.router, prefix="/api")
 
     return app

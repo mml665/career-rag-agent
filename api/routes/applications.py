@@ -95,3 +95,89 @@ def generate_cover_letter(
         "followup_email": result["followup_email"],
         "event": event,
     }
+
+
+@router.get("/applications/{application_id}/package")
+def application_package(
+    application_id: str, store: CareerStore = Depends(get_career_store)
+):
+    """半自动投递包：岗位信息 + 匹配简历版本 + 求职信 + 跟进邮件 + 投递清单。
+
+    求职信优先复用最近一次生成的事件（不重复调 LLM）；没有时才新生成并存事件。
+    """
+    application = next(
+        (a for a in store.list_applications() if a.application_id == application_id),
+        None,
+    )
+    if not application:
+        raise HTTPException(status_code=404, detail="未找到该投递记录。")
+
+    job = next(
+        (j for j in store.list_job_postings() if j.job_id == application.job_id), None
+    ) if application.job_id else None
+
+    matched_versions = store.list_resume_versions(job_id=application.job_id or "")
+    resume_payload = []
+    for version in matched_versions:
+        resume_payload.append(
+            {
+                "version_id": version.version_id,
+                "name": getattr(version, "name", "") or "简历版本",
+                "content": getattr(version, "content", ""),
+                "updated_at": getattr(version, "updated_at", ""),
+            }
+        )
+
+    events = store.list_application_events(application_id)
+    letter_events = [e for e in events if e.event_type == "cover_letter"]
+    if letter_events:
+        latest = letter_events[0]
+        cover_letter = latest.payload.get("content", "")
+        followup_email = latest.payload.get("email", "")
+        letter_source = "cached"
+    else:
+        evidence_parts: list[str] = []
+        for item in store.list_profile_evidence():
+            if getattr(item, "verified", True):
+                title = getattr(item, "title", "") or getattr(item, "category", "")
+                evidence_parts.append(
+                    f"- [{title}] {getattr(item, 'content', '')[:200]}"
+                )
+        from interview_engine import InterviewEngine
+
+        result = InterviewEngine().cover_letter(
+            company=job.company if job else "",
+            title=job.title if job else "",
+            jd_digest=(job.raw_description[:1500] if job else ""),
+            evidence="\n".join(evidence_parts),
+        )
+        cover_letter = result["cover_letter"]
+        followup_email = result["followup_email"]
+        store.add_application_event(
+            application_id=application_id,
+            event_type="cover_letter",
+            payload={"content": cover_letter, "email": followup_email},
+            note="投递包自动生成求职信",
+        )
+        letter_source = "generated"
+
+    checklist = [
+        {"item": "确认简历版本与岗位要求匹配", "done": bool(resume_payload)},
+        {"item": "检查求职信中的公司名与岗位名", "done": False},
+        {"item": "在招聘网站完成投递动作", "done": False},
+        {"item": "投递后回来把状态改为「已投递」以触发跟进提醒", "done": False},
+    ]
+
+    return {
+        "job": {
+            "company": job.company if job else "",
+            "title": job.title if job else "",
+            "location": job.location if job else "",
+            "source_url": job.source_url if job else "",
+        },
+        "resume_versions": resume_payload,
+        "cover_letter": cover_letter,
+        "followup_email": followup_email,
+        "letter_source": letter_source,
+        "checklist": checklist,
+    }
