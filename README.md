@@ -1,8 +1,8 @@
 # Career RAG Agent
 
-基于 **Vue 3 + FastAPI + RAG + Tool Calling** 的智能选岗及简历定制系统。项目围绕真实求职流程构建：维护个人履历证据，管理岗位 JD，分析岗位匹配度，生成定制简历表述，记录投递进度，并通过参考资料库提供 RAG 问答与检索调试能力。
+基于 **Vue 3 + FastAPI + RAG + Tool Calling** 的智能求职工作台。项目围绕真实求职流程构建：维护个人履历证据，一键导入岗位 JD，分析岗位匹配度，生成定制简历表述，记录投递进度并自动生成跟进提醒，提供面试题库、AI 模拟面试（文字/语音/实时提词）与求职材料生成，并通过参考资料库提供 RAG 问答与检索调试能力。
 
-> 提供两种启动方式：**Docker Compose 一键启动**（推荐）与**本地环境启动**。所有依赖版本已固定，通过 **120 项单元测试**验证。
+> 提供两种启动方式：**Docker Compose 一键启动**（推荐）与**本地环境启动**。所有依赖版本已固定，通过 **145 项单元测试**验证。
 
 ## 项目亮点
 
@@ -11,12 +11,16 @@
 - **混合检索**：向量检索结合 BM25 中文关键词检索，使用 RRF 融合排序，并支持相似度阈值与 rerank。
 - **Tool Calling Agent**：智能助手可自主调用岗位、履历、匹配分析、简历定制、资料库问答等工具。
 - **简历定制闭环**：基于已确认履历证据和目标岗位生成定制表述，支持保存版本并导出 Word / PDF。
-- **面试训练闭环**：面试题库 + 作答复盘 + AI 模拟面试（逐轮追问、四维评分、综合报告），追问基于履历证据深挖；支持**语音面试**（qwen3.5-omni-plus 音频进/语音出），模型不可用时自动降级，离线也能用。
-- **投递流程追踪**：投递看板 + 日历视图 + 状态流转 + 事件时间线（面试轮次、跟进提醒、Offer 对比）+ 逾期高亮。
+- **岗位一键导入**：粘贴招聘页 URL 自动抓取正文并用大模型解析为结构化岗位，或粘贴 JD 文本智能解析，LLM 不可用时启发式降级。
+- **面试训练闭环**：面试题库 + 作答复盘 + AI 模拟面试（5 种面试类型、难度配置、逐轮证据深挖追问、四维评分、参考答案、综合报告、成长趋势分析），支持**语音面试**与**实时提词器**，模型不可用时自动降级，离线也能用。
+- **实时提词器**：面试中输入（或说出）面试官的问题，秒级返回可口述的回答要点、关键词与注意事项，RAG 检索资料库与履历证据作为依据。
+- **求职材料生成**：基于岗位 JD + 简历版本 + 履历证据生成求职信与跟进邮件草稿，自动存入投递事件。
+- **ATS 关键词缺口报告**：JD 关键词对照简历与履历证据，输出命中/缺口清单、覆盖率与优化建议。
+- **投递流程追踪**：投递看板 + 日历视图 + 状态流转 + 事件时间线 + 投递后自动生成 3/7/14 天跟进提醒 + Offer 对比 + 逾期高亮。
 - **数据可迁移**：全量 JSON 导入导出、投递 CSV 导出，数据不锁死在 SQLite。
 - **求职数据看板**：投递漏斗、趋势、匹配分、面试分、反馈采纳率、Agent 成功率。
 - **工程化存储**：业务数据使用 SQLite，RAG 向量数据使用 Chroma，保留 JSON 迁移脚本。
-- **可测试**：覆盖 RAG、DashScope Embedding、岗位解析、Agent、面试引擎、语音引擎、工作区 API 等 120 项测试。
+- **可测试**：覆盖 RAG、DashScope Embedding、岗位导入与解析、Agent、面试引擎、语音引擎、工作区 API 等 145 项测试。
 
 ## 技术栈
 
@@ -25,9 +29,11 @@
 | 前端 | Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router、Axios、marked |
 | 后端 | FastAPI、Pydantic、Uvicorn |
 | Agent | LangChain Tool Calling、ReAct 多步工具调用 |
-| 面试训练 | interview_engine（出题/追问/四维评分/报告）、voice_engine（qwen3.5-omni-plus 语音进出） |
-| LLM | DashScope OpenAI 兼容接口，默认 `glm-5.2` |
-| Embedding | DashScope `qwen3.7-text-embedding` |
+| 面试训练 | interview_engine（出题/证据深挖追问/四维评分/参考答案/趋势报告）、voice_engine（语音转写与播报） |
+| 岗位导入 | job_import（URL 抓取 + HTML 正文提取 + LLM 结构化解析 + 启发式降级） |
+| LLM | DashScope OpenAI 兼容接口，默认 `qwen3.8-2.4t-a95b` |
+| Embedding | DashScope `text-embedding-v4`（768 维） |
+| 语音 | `qwen3.5-omni-plus`（全模态，语音进出）、`qwen-audio-3.1-asr-flash-streaming`（流式 ASR） |
 | 检索 | Chroma、BM25、jieba、RRF、DashScope Rerank |
 | 存储 | SQLite、JSON 迁移兼容 |
 | 导出 | python-docx、reportlab |
@@ -37,16 +43,24 @@
 
 ```mermaid
 flowchart LR
-  User["用户"] --> Vue["Vue 3 前端"]
+  User["用户"] --> Vue["Vue 3 前端<br/>档案 / 岗位 / 匹配 / 简历<br/>投递 / 面试 / 提词 / 工作台"]
   Vue --> API["FastAPI 后端"]
 
   API --> Store["CareerStore<br/>SQLite"]
   API --> RAG["RagAssistant"]
   API --> Agent["CareerAgent<br/>Tool Calling"]
+  API --> Interview["InterviewEngine<br/>出题 / 追问 / 评分 / 报告"]
+  API --> Voice["VoiceEngine<br/>Omni 语音 / 流式 ASR"]
+  API --> JobImport["JobImport<br/>URL 抓取 + JD 解析"]
 
   RAG --> Chroma["Chroma 向量库"]
   RAG --> BM25["BM25 / jieba"]
   RAG --> DashScope["DashScope<br/>Chat / Embedding / Rerank"]
+
+  Interview --> Evidence["履历证据上下文"]
+  Interview --> LLM["聊天模型（不可用时规则降级）"]
+  Voice --> DashScope
+  JobImport --> LLM
 
   Agent --> Tools["工具集合"]
   Tools --> Store
@@ -63,9 +77,11 @@ flowchart LR
 
 ### 岗位库
 
-- 支持手动录入 JD 或上传 PDF / Markdown / TXT 岗位文件。
-- 自动提取公司、岗位、地点、必备技能、加分技能、实习要求。
+- **快速导入**：粘贴招聘页 URL，自动抓取页面正文并用大模型解析为结构化岗位（公司/岗位/地点/技能要求）。
+- 支持手动录入 JD、粘贴 JD 文本智能解析，或上传 PDF / Markdown / TXT 岗位文件。
+- 自动提取公司、岗位、地点、必备技能、加分技能、实习要求；解析失败时启发式规则兜底。
 - 保留原始 JD，便于后续复核和重新分析。
+- **ATS 关键词缺口报告**：JD 关键词对照简历版本与履历证据，输出命中/缺口清单、覆盖率与优化建议。
 
 ### 匹配分析
 
@@ -82,22 +98,31 @@ flowchart LR
 ### 投递记录
 
 - 管理岗位投递状态、使用的简历版本、投递时间和备注。
-- 将岗位、匹配分析、简历版本、投递状态串成完整求职流程。
-- 事件时间线：记录状态流转、面试轮次、跟进提醒和 Offer，前端以时间线展示。
+- 事件时间线：记录状态流转、面试轮次、跟进提醒、Offer 和求职信，前端以时间线展示。
+- **自动跟进提醒**：投递状态变为「已投递」时自动生成 3 天感谢信 / 7 天跟进 / 14 天深度跟进三条提醒，逾期标红。
+- **AI 求职信与跟进邮件**：基于岗位 JD + 简历版本 + 履历证据一键生成，自动存入事件，支持复制。
 
 ### 面试题库
 
 - 手动录入或 AI 批量生成面试题，按题型（技术/行为/项目/HR/情景）、难度和标签分类。
-- 沉淀作答记录与自评，支持 AI 四维评估（内容/逻辑/证据/相关性）和复盘笔记。
+- 沉淀作答记录与自评，支持 AI 四维评估（内容/逻辑/证据/相关性）与**参考答案**示范，以及复盘笔记。
 - 面试资料目录 `面试问答/` 同时作为 RAG 默认参考资料源。
 
 ### 模拟面试
 
-- 选定岗位后 AI 自动出题，逐轮作答；每轮生成针对性追问与四项评分。
+- **类型与难度可配置**：技术面 / 行为面 / 项目深挖 / 情景面 / HR 面 / 英文面，难度简单 / 中等 / 困难 / 混合。
+- 选定岗位后 AI 自动出题，逐轮作答；每轮生成针对性追问、四项评分与**参考答案**。
 - **追问基于履历证据深挖**：把已验证的项目/技能证据注入 Prompt，要求围绕具体细节（技术选型、量化结果、个人贡献）追问。
 - 完成后生成综合报告：总分、维度得分、优势、短板、改进建议与录用倾向。
-- **文字 / 语音双模式**：语音模式用 `qwen3.5-omni-plus` 全模态模型，麦克风录音 → 自动转写 → 评分 → 语音播报追问；面试官题目也可语音播放。
+- **成长趋势报告**：跨会话得分趋势、四维累计均分、短板维度定位与改进提示、分类型均分。
+- **文字 / 语音双模式**：麦克风录音 → 自动转写 → 评分 → 语音播报追问；面试官题目也可语音播放。
 - 复用项目已有的 DashScope 配置；模型不可用时自动降级为规则题库与评分，离线可用。
+
+### 实时提词器
+
+- 面试中把面试官的问题打字输入或**直接说出来**（流式 ASR 转写）。
+- 秒级返回可口述的回答要点、关键词、开场白与注意事项，并展示依据来源。
+- 要点基于履历证据 + 资料库 RAG 检索生成，资料库不可用时仅用履历证据，不阻塞提词。
 
 ### 求职工作台
 
@@ -124,9 +149,14 @@ flowchart LR
 | 页面 | 截图 |
 |---|---|
 | 个人档案 | ![个人档案](docs/screenshots/profile.png) |
-| 岗位库 | ![岗位库](docs/screenshots/jobs.png) |
+| 岗位库（URL 快速导入） | ![岗位库](docs/screenshots/jobs.png) |
 | 匹配分析 | ![匹配分析](docs/screenshots/analysis.png) |
 | 简历定制 | ![简历定制](docs/screenshots/resume.png) |
+| 投递记录（事件/ATS/求职信） | ![投递记录](docs/screenshots/applications.png) |
+| 面试题库 | ![面试题库](docs/screenshots/interview.png) |
+| 模拟面试（类型/难度配置） | ![模拟面试](docs/screenshots/mock-interview.png) |
+| 实时提词器 | ![实时提词器](docs/screenshots/live-assist.png) |
+| 求职工作台 | ![求职工作台](docs/screenshots/workspace.png) |
 | 参考资料库 | ![参考资料库](docs/screenshots/library.png) |
 | 智能助手 | ![智能助手](docs/screenshots/agent.png) |
 
@@ -186,25 +216,26 @@ npm run dev
 推荐按照下面顺序体验：
 
 ```text
-个人档案 -> 岗位库 -> 匹配分析 -> 简历定制 -> 投递记录 -> 投递事件/跟进
-                     |                          |
-                     v                          v
-                  参考资料库                 面试题库 -> 模拟面试
-                     |                          |
-                     v                          v
-                  智能助手 <----------------- 复盘与报告
+个人档案 -> 岗位库(URL导入/ATS报告) -> 匹配分析 -> 简历定制 -> 投递记录(自动跟进/求职信)
+                     |                                      |
+                     v                                      v
+                  参考资料库                 面试题库 -> 模拟面试 -> 实时提词器
+                     |                                      |
+                     v                                      v
+                  智能助手 <---------------------------- 复盘与报告
 ```
 
 1. 在个人档案中录入或导入履历，并确认履历证据。
-2. 在岗位库中录入或导入目标岗位 JD。
+2. 在岗位库中粘贴招聘链接一键导入，或手动录入 / 上传目标岗位 JD，并查看 ATS 关键词缺口报告。
 3. 在匹配分析中查看能力覆盖、缺口和优化建议。
 4. 在简历定制中选择岗位和证据，生成定制表述并保存版本。
-5. 在投递记录中记录投递状态和使用的简历版本，用"事件"记录面试轮次与跟进提醒。
-6. 在面试题库中生成或录入题目，作答后查看 AI 评估并写复盘。
-7. 在模拟面试中完成一轮完整面试，可切换文字或语音作答，逐轮获得追问与综合报告。
-8. 在求职工作台中查看看板、日历、Offer 对比和数据看板；定期导出 JSON 备份。
-9. 在参考资料库中上传简历规范、面试资料、公司资料等，用 RAG 问答辅助求职。
-10. 在智能助手中用自然语言串联多个工具。
+5. 在投递记录中记录投递状态；状态变为「已投递」后自动生成跟进提醒，可用「求职信」按钮生成求职信与跟进邮件，用「事件」记录面试轮次与 Offer。
+6. 在面试题库中生成或录入题目，作答后查看 AI 评估、参考答案并写复盘。
+7. 在模拟面试中选择面试类型与难度，完成一轮完整面试（文字或语音作答），逐轮获得追问与综合报告，并在成长趋势中查看进步。
+8. 面试前打开实时提词器，输入或说出面试官的问题，快速获取回答要点。
+9. 在求职工作台中查看看板、日历、Offer 对比和数据看板；定期导出 JSON 备份。
+10. 在参考资料库中上传简历规范、面试资料、公司资料等，用 RAG 问答辅助求职。
+11. 在智能助手中用自然语言串联多个工具。
 
 ## RAG 流程
 
@@ -261,7 +292,7 @@ python migrate_json_to_sqlite.py
 
 ```bash
 python -m unittest discover -s tests -v
-python -m compileall -q agent.py rag_agent.py career_store.py agent.py tools.py api_client.py db.py bm25_index.py resume_export.py api evals
+python -m compileall -q agent.py rag_agent.py career_store.py agent.py tools.py api_client.py db.py bm25_index.py resume_export.py job_import.py api evals
 ```
 
 也可使用 `make test` / `make check`。CI（`.github/workflows/ci.yml`）会在 push / PR 时自动运行后端测试、编译检查与前端构建。
@@ -271,8 +302,11 @@ python -m compileall -q agent.py rag_agent.py career_store.py agent.py tools.py 
 - DashScope Embedding 响应解析
 - 文档上传、删除、历史记录管理
 - 检索阈值和 `score=None` 兜底
-- 岗位 JD 与简历解析
-- 匹配分析和简历定制
+- 岗位 JD 解析、URL 正文提取与智能导入
+- 匹配分析、简历定制与 ATS 关键词缺口报告
+- 面试引擎（多类型出题、证据深挖追问、评分、参考答案、趋势报告）
+- 实时提词与求职信生成（LLM 与离线降级）
+- 投递自动跟进提醒与事件时间线
 - Tool Calling Agent 的对象式/字典式 tool call 兼容
 - CareerStore 的履历、岗位、分析、投递、版本管理
 
@@ -304,38 +338,20 @@ python evals/multi_eval.py --live-agent --agent-routing-modes llm_autonomy --out
 
 当前指标应作为小样本回归指标使用，不应直接表述为线上泛化准确率。正式汇报效果前，应继续扩展 50 条以上人工标注问题，并把真实用户反馈和失败样本沉淀进评测集。
 
-## 简历写法示例
-
-项目名：**基于 RAG 与 Tool Calling 的智能选岗及简历定制 Agent**
-
-项目描述：
-
-> 设计并实现一个前后端分离的智能求职系统，支持个人履历管理、岗位 JD 解析、岗位匹配分析、简历定制生成、投递流程追踪、面试题库与 AI 模拟面试（含语音）、求职数据看板、参考资料库 RAG 问答。系统前端采用 Vue3 + TypeScript + Element Plus，后端采用 FastAPI + SQLite，RAG 部分使用 DashScope Embedding、Chroma、BM25、RRF 和 Rerank，Agent 部分基于 LangChain Tool Calling 封装岗位查询、履历证据、匹配分析、简历定制和资料库问答等工具。
-
-项目成果：
-
-- 构建从“个人档案 -> 岗位库 -> 匹配分析 -> 简历定制 -> 投递记录 -> 面试训练”的完整求职工作流。
-- 实现向量检索 + BM25 的混合召回，并通过 RRF 融合排序、阈值过滤和 rerank 提升检索质量。
-- 封装 8 个求职工具供 Agent 自主调用，支持多步工具执行和前端过程展示。
-- 实现面试题库、作答复盘与 AI 模拟面试：逐轮追问、四维评分、综合报告；追问绑定已验证履历证据深挖，模型不可用时自动降级。
-- 基于 qwen3.5-omni-plus 实现语音面试：音频输入转写、语音播报追问，支持文字/语音双模式。
-- 投递模块扩展为看板、日历、事件时间线、逾期提醒与 Offer 对比；提供全量 JSON/CSV 导入导出与求职数据看板。
-- 支持简历定制版本保存与 Word / PDF 导出，降低针对不同岗位修改简历的重复成本。
-- 提供 Docker Compose 一键部署、GitHub Actions CI 与 120 项自动化测试。
-
 ## 项目结构
 
 ```text
 .
 ├── agent.py / rag_agent.py / career_store.py / db.py   # 核心业务与 Agent
-├── interview_engine.py     # AI 面试引擎（出题/证据深挖追问/评分/报告，含离线降级）
-├── voice_engine.py         # 语音引擎（qwen3.5-omni-plus 音频输入输出）
-├── api/                    # FastAPI 路由（含 /health、面试、语音、工作区 API）
-├── frontend/               # Vue 3 前端（面试题库、模拟面试、工作台、投递事件）
+├── interview_engine.py     # AI 面试引擎（多类型出题/证据深挖追问/评分/参考答案/趋势报告，含离线降级）
+├── voice_engine.py         # 语音引擎（Omni 语音进出 + 流式 ASR 转写）
+├── job_import.py           # 岗位导入（URL 抓取 + JD 智能解析，含启发式降级）
+├── api/                    # FastAPI 路由（含 /health、面试、语音、提词、岗位导入、工作区 API）
+├── frontend/               # Vue 3 前端（题库、模拟面试、实时提词器、工作台、投递事件）
 ├── documents/              # RAG 内置参考文档
 ├── 面试问答/                # RAG 默认参考资料目录（见 rag_agent.py DEFAULT_REFERENCE_DIRS）
 ├── evals/                  # 多测评集评估
-├── tests/                  # 120 项单元测试
+├── tests/                  # 145 项单元测试
 ├── docs/                   # 设计文档、升级方案、截图
 ├── data/                   # 运行时数据（SQLite / Chroma / BM25 / 上传文件，不入 Git）
 ├── nexusai/                # 第三方项目副本，与本系统无关，已加入 .gitignore
@@ -349,6 +365,7 @@ python evals/multi_eval.py --live-agent --agent-routing-modes llm_autonomy --out
 - `.env`、`data/`、`output/`、`tmp/`、`frontend/node_modules/`、`frontend/dist/`、`nexusai/` 不应提交到 Git，已写入 `.gitignore`。
 - `requirements.txt` 固定为已验证版本；升级 LangChain 大版本前请先跑全套测试。
 - 聊天模型和嵌入模型不要混用：聊天模型负责理解和生成，嵌入模型负责向量化。
-- 语音面试使用 `qwen3.5-omni-plus`（可通过 `OMNI_MODEL` 覆盖），音色可用 `OMNI_VOICE` 配置，默认 Tina；音频输入需小于 10MB。语音接口不可用时前端自动降级为文字作答。
+- 更换 Embedding 模型后需重建 RAG 索引（资料库页面提供「重建索引」，或删除 `data/chroma` 与 `data/bm25` 后重新上传）。
+- 语音面试：语音播报使用全模态模型（`OMNI_MODEL`，默认 `qwen3.5-omni-plus`），语音输入转写使用流式 ASR（`ASR_MODEL`，默认 `qwen-audio-3.1-asr-flash-streaming`），音色可用 `OMNI_VOICE` 配置，默认 Tina；音频输入需小于 10MB。语音接口不可用时前端自动降级为文字作答。
 - AI 生成的简历建议必须基于用户确认过的履历证据，不应凭空补经历。
 - `nexusai/` 是早期学习的第三方项目副本，不属于本系统，建议移出仓库目录单独保存。
