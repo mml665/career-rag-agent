@@ -176,6 +176,7 @@ flowchart LR
 | 匹配分析 | ![匹配分析](docs/screenshots/analysis.png) |
 | 简历定制 | ![简历定制](docs/screenshots/resume.png) |
 | 投递记录（事件/ATS/求职信） | ![投递记录](docs/screenshots/applications.png) |
+| 半自动投递包（清单/简历/求职信） | ![投递包](docs/screenshots/application-package.png) |
 | 面试题库 | ![面试题库](docs/screenshots/interview.png) |
 | 模拟面试（类型/难度配置） | ![模拟面试](docs/screenshots/mock-interview.png) |
 | 实时提词器 | ![实时提词器](docs/screenshots/live-assist.png) |
@@ -308,6 +309,7 @@ data/bm25/           BM25 索引
 data/uploads/        参考资料上传文件
 data/resume_uploads/ 简历上传文件
 data/job_uploads/    岗位上传文件
+data/job_radar.json  岗位雷达订阅关键词与雷达池数据
 data/history.jsonl   RAG 问答历史
 ```
 
@@ -321,7 +323,7 @@ python migrate_json_to_sqlite.py
 
 ```bash
 python -m unittest discover -s tests -v
-python -m compileall -q agent.py rag_agent.py career_store.py agent.py tools.py api_client.py db.py bm25_index.py resume_export.py job_import.py api evals
+python -m compileall -q agent.py rag_agent.py career_store.py db.py tools.py api_client.py bm25_index.py resume_export.py job_import.py job_radar.py interview_engine.py voice_engine.py api evals
 ```
 
 也可使用 `make test` / `make check`。CI（`.github/workflows/ci.yml`）会在 push / PR 时自动运行后端测试、编译检查与前端构建。

@@ -21,7 +21,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Compile check
-        run: python -m compileall -q agent.py rag_agent.py career_store.py db.py api evals
+        run: python -m compileall -q agent.py rag_agent.py career_store.py db.py tools.py api_client.py bm25_index.py resume_export.py job_import.py job_radar.py interview_engine.py voice_engine.py api evals
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 

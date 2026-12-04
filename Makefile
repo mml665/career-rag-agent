@@ -18,7 +18,7 @@ test: ## 运行后端单元测试
 	$(PYTHON) -m unittest discover -s tests -v
 
 check: ## 语法编译检查
-	$(PYTHON) -m compileall -q agent.py rag_agent.py career_store.py db.py api
+	$(PYTHON) -m compileall -q agent.py rag_agent.py career_store.py db.py tools.py api_client.py bm25_index.py resume_export.py job_import.py job_radar.py interview_engine.py voice_engine.py api evals
 
 run: ## 启动后端 API
 	$(PYTHON) -m uvicorn api.main:app --reload --port $(BACKEND_PORT)
