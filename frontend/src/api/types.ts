@@ -256,3 +256,84 @@ export interface SemanticMatchResult {
   semantic_evidence_ids: string[]
   model_explanation: string
 }
+
+// ---- Interview ----
+export interface InterviewQuestion {
+  question_id: string
+  job_id: string
+  category: string
+  difficulty: string
+  question: string
+  reference_points: string[]
+  tags: string[]
+  source: string
+  created_at: string
+}
+
+export interface InterviewAnswer {
+  answer_id: string
+  question_id: string
+  answer: string
+  self_rating: number
+  self_rating_tags: string[]
+  ai_score: number | null
+  ai_feedback: string
+  review_notes: string
+  created_at: string
+}
+
+export interface MockInterview {
+  interview_id: string
+  job_id: string
+  target_role: string
+  interview_type: string
+  status: string
+  question_ids: string[]
+  current_index: number
+  dimension_scores: Record<string, number>
+  total_score: number | null
+  report: InterviewReport
+  summary: string
+  created_at: string
+  updated_at: string
+}
+
+export interface InterviewTurn {
+  turn_id: string
+  interview_id: string
+  step_index: number
+  question: string
+  answer: string
+  followups: string[]
+  scores: Record<string, number>
+  feedback: string
+  highlights: string[]
+  improvements: string[]
+  created_at: string
+}
+
+export interface InterviewReport {
+  total_score?: number
+  dimension_scores?: Record<string, number>
+  summary?: string
+  strengths?: string[]
+  weaknesses?: string[]
+  suggestions?: string[]
+  hire_recommendation?: string
+}
+
+export interface EvaluationResult {
+  scores: Record<string, number>
+  feedback: string
+  highlights: string[]
+  improvements: string[]
+}
+
+export interface ApplicationEvent {
+  event_id: string
+  application_id: string
+  event_type: string
+  payload: Record<string, unknown>
+  note: string
+  created_at: string
+}

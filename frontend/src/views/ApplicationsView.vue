@@ -1,17 +1,27 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { listJobs } from '@/api/jobs'
 import { listResumeVersions } from '@/api/resume'
 import { listApplications, addApplication, updateApplication, deleteApplication } from '@/api/applications'
 import { listAnalyses } from '@/api/analyses'
-import type { JobPosting, ResumeVersion, ApplicationRecord, MatchAnalysis } from '@/api/types'
+import { listApplicationEvents, addApplicationEvent, deleteApplicationEvent } from '@/api/interviews'
+import type { JobPosting, ResumeVersion, ApplicationRecord, MatchAnalysis, ApplicationEvent } from '@/api/types'
 
 const jobs = ref<JobPosting[]>([])
 const versions = ref<ResumeVersion[]>([])
 const applications = ref<ApplicationRecord[]>([])
 const analyses = ref<MatchAnalysis[]>([])
 const loading = ref(false)
+
+// 投递事件：面试轮次、跟进提醒、Offer
+const events = ref<ApplicationEvent[]>([])
+const eventDialog = ref(false)
+const eventAppId = ref('')
+const eventForm = ref({ event_type: 'interview', note: '', round: 1, next_date: '', salary: '', start_date: '', deadline: '' })
+const eventTypes: Record<string, string> = {
+  status_change: '状态变更', interview: '面试轮次', follow_up: '跟进提醒', note: '备注', offer: 'Offer',
+}
 
 const statusLabels: Record<string, string> = {
   planned: '准备投递', submitted: '已投递', written_test: '笔试',
@@ -58,8 +68,50 @@ async function handleUpdate(id: string, data: Partial<ApplicationRecord>) {
 }
 
 async function handleDelete(id: string) {
+  await ElMessageBox.confirm('确认删除这条投递记录？', '提示', { type: 'warning' })
   await deleteApplication(id)
   await loadAll()
+}
+
+async function handleStatusChange(id: string, status: string) {
+  await updateApplication(id, { status })
+  await addApplicationEvent(id, { event_type: 'status_change', payload: { status } })
+  ElMessage.success('状态已更新')
+  await loadAll().then(() => openEvents(id))
+}
+
+async function openEvents(applicationId: string) {
+  eventAppId.value = applicationId
+  events.value = await listApplicationEvents(applicationId)
+  eventDialog.value = true
+}
+
+async function handleAddEvent() {
+  if (!eventAppId.value) return
+  const payload: Record<string, unknown> = {}
+  if (eventForm.value.event_type === 'interview') payload.round = eventForm.value.round
+  if (eventForm.value.event_type === 'follow_up' && eventForm.value.next_date) {
+    payload.next_date = eventForm.value.next_date
+  }
+  if (eventForm.value.event_type === 'offer') {
+    if (eventForm.value.salary) payload.salary = eventForm.value.salary
+    if (eventForm.value.start_date) payload.start_date = eventForm.value.start_date
+    if (eventForm.value.deadline) payload.deadline = eventForm.value.deadline
+  }
+  await addApplicationEvent(eventAppId.value, {
+    event_type: eventForm.value.event_type,
+    note: eventForm.value.note,
+    payload,
+  })
+  ElMessage.success('事件已记录')
+  eventForm.value = { event_type: 'interview', note: '', round: 1, next_date: '', salary: '', start_date: '', deadline: '' }
+  await openEvents(eventAppId.value)
+  await loadAll()
+}
+
+async function handleDeleteEvent(id: string) {
+  await deleteApplicationEvent(id)
+  await openEvents(eventAppId.value)
 }
 </script>
 
@@ -114,9 +166,11 @@ async function handleDelete(id: string) {
       <el-table-column label="岗位" min-width="200">
         <template #default="{ row }">{{ getJobName(row.job_id) }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column label="状态" width="150">
         <template #default="{ row }">
-          <el-tag :type="(statusTypes[row.status] as any) || ''" size="small">{{ statusLabels[row.status] || row.status }}</el-tag>
+          <el-select :model-value="row.status" size="small" @change="(v: string) => handleStatusChange(row.application_id, v)">
+            <el-option v-for="(label, key) in statusLabels" :key="key" :label="label" :value="key" />
+          </el-select>
         </template>
       </el-table-column>
       <el-table-column prop="resume_version" label="简历版本" width="160">
@@ -124,11 +178,62 @@ async function handleDelete(id: string) {
       </el-table-column>
       <el-table-column prop="submitted_at" label="投递时间" width="120" />
       <el-table-column prop="notes" label="备注" show-overflow-tooltip />
-      <el-table-column label="操作" width="80" fixed="right">
+      <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
+          <el-button type="primary" size="small" text @click="openEvents(row.application_id)">事件</el-button>
           <el-button type="danger" size="small" text @click="handleDelete(row.application_id)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
   </div>
+
+  <!-- 投递事件弹窗 -->
+  <el-dialog v-model="eventDialog" title="投递事件 · 面试轮次与跟进" width="650px">
+    <div class="event-form">
+      <el-form :inline="true" size="small" label-width="70px">
+        <el-form-item label="类型">
+          <el-select v-model="eventForm.event_type" style="width:120px">
+            <el-option v-for="(label, key) in eventTypes" :key="key" :label="label" :value="key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="eventForm.event_type === 'interview'" label="轮次">
+          <el-input-number v-model="eventForm.round" :min="1" :max="10" />
+        </el-form-item>
+        <el-form-item v-if="eventForm.event_type === 'follow_up'" label="日期">
+          <el-date-picker v-model="eventForm.next_date" type="date" value-format="YYYY-MM-DD" />
+        </el-form-item>
+        <el-form-item v-if="eventForm.event_type === 'offer'" label="薪资">
+          <el-input v-model="eventForm.salary" placeholder="如：20k×15" style="width:120px" />
+        </el-form-item>
+        <el-form-item v-if="eventForm.event_type === 'offer'" label="入职">
+          <el-date-picker v-model="eventForm.start_date" type="date" value-format="YYYY-MM-DD" />
+        </el-form-item>
+        <el-form-item v-if="eventForm.event_type === 'offer'" label="截止">
+          <el-date-picker v-model="eventForm.deadline" type="date" value-format="YYYY-MM-DD" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="eventForm.note" placeholder="如：一面反馈" style="width:180px" />
+        </el-form-item>
+        <el-form-item><el-button type="primary" @click="handleAddEvent">添加</el-button></el-form-item>
+      </el-form>
+    </div>
+    <el-timeline v-if="events.length">
+      <el-timeline-item v-for="e in events" :key="e.event_id" :timestamp="e.created_at.slice(0, 16)" placement="top">
+        <div class="event-item">
+          <strong>{{ eventTypes[e.event_type] || e.event_type }}</strong>
+          <span v-if="e.payload?.round">· 第 {{ e.payload.round }} 轮</span>
+          <span v-if="e.payload?.next_date">· 跟进日期 {{ e.payload.next_date }}</span>
+          <span v-if="e.payload?.status">· {{ statusLabels[e.payload.status as string] || e.payload.status }}</span>
+          <span v-if="e.note">：{{ e.note }}</span>
+          <el-button type="danger" link size="small" @click="handleDeleteEvent(e.event_id)">删除</el-button>
+        </div>
+      </el-timeline-item>
+    </el-timeline>
+    <el-empty v-else description="暂无事件记录" :image-size="60" />
+  </el-dialog>
 </template>
+
+<style scoped>
+.event-form { background: var(--el-fill-color-light); padding: 10px; border-radius: 6px; margin-bottom: 16px; }
+.event-item { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+</style>

@@ -7,6 +7,9 @@ const routes = [
   { path: '/analysis', name: 'analysis', component: () => import('@/views/AnalysisView.vue'), meta: { title: '匹配分析', icon: 'DataAnalysis' } },
   { path: '/resume', name: 'resume', component: () => import('@/views/ResumeView.vue'), meta: { title: '简历定制', icon: 'Document' } },
   { path: '/applications', name: 'applications', component: () => import('@/views/ApplicationsView.vue'), meta: { title: '投递记录', icon: 'Promotion' } },
+  { path: '/interview', name: 'interview', component: () => import('@/views/InterviewView.vue'), meta: { title: '面试题库', icon: 'EditPen' } },
+  { path: '/mock-interview', name: 'mock-interview', component: () => import('@/views/MockInterviewView.vue'), meta: { title: '模拟面试', icon: 'Microphone' } },
+  { path: '/workspace', name: 'workspace', component: () => import('@/views/WorkspaceView.vue'), meta: { title: '求职工作台', icon: 'DataBoard' } },
   { path: '/library', name: 'library', component: () => import('@/views/LibraryView.vue'), meta: { title: '参考资料库', icon: 'Collection' } },
   { path: '/agent', name: 'agent', component: () => import('@/views/AgentView.vue'), meta: { title: '智能助手', icon: 'ChatDotRound' } },
 ]

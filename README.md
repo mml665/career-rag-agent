@@ -2,6 +2,8 @@
 
 基于 **Vue 3 + FastAPI + RAG + Tool Calling** 的智能选岗及简历定制系统。项目围绕真实求职流程构建：维护个人履历证据，管理岗位 JD，分析岗位匹配度，生成定制简历表述，记录投递进度，并通过参考资料库提供 RAG 问答与检索调试能力。
 
+> 提供两种启动方式：**Docker Compose 一键启动**（推荐）与**本地环境启动**。所有依赖版本已固定，通过 **120 项单元测试**验证。
+
 ## 项目亮点
 
 - **前后端分离**：Vue 3 + TypeScript + Element Plus 构建工具型工作台，FastAPI 提供 REST API。
@@ -9,8 +11,12 @@
 - **混合检索**：向量检索结合 BM25 中文关键词检索，使用 RRF 融合排序，并支持相似度阈值与 rerank。
 - **Tool Calling Agent**：智能助手可自主调用岗位、履历、匹配分析、简历定制、资料库问答等工具。
 - **简历定制闭环**：基于已确认履历证据和目标岗位生成定制表述，支持保存版本并导出 Word / PDF。
+- **面试训练闭环**：面试题库 + 作答复盘 + AI 模拟面试（逐轮追问、四维评分、综合报告），追问基于履历证据深挖；支持**语音面试**（qwen3.5-omni-plus 音频进/语音出），模型不可用时自动降级，离线也能用。
+- **投递流程追踪**：投递看板 + 日历视图 + 状态流转 + 事件时间线（面试轮次、跟进提醒、Offer 对比）+ 逾期高亮。
+- **数据可迁移**：全量 JSON 导入导出、投递 CSV 导出，数据不锁死在 SQLite。
+- **求职数据看板**：投递漏斗、趋势、匹配分、面试分、反馈采纳率、Agent 成功率。
 - **工程化存储**：业务数据使用 SQLite，RAG 向量数据使用 Chroma，保留 JSON 迁移脚本。
-- **可测试**：覆盖 RAG、DashScope Embedding、岗位解析、履历证据、Agent 工具调用等核心逻辑。
+- **可测试**：覆盖 RAG、DashScope Embedding、岗位解析、Agent、面试引擎、语音引擎、工作区 API 等 120 项测试。
 
 ## 技术栈
 
@@ -19,6 +25,7 @@
 | 前端 | Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router、Axios、marked |
 | 后端 | FastAPI、Pydantic、Uvicorn |
 | Agent | LangChain Tool Calling、ReAct 多步工具调用 |
+| 面试训练 | interview_engine（出题/追问/四维评分/报告）、voice_engine（qwen3.5-omni-plus 语音进出） |
 | LLM | DashScope OpenAI 兼容接口，默认 `glm-5.2` |
 | Embedding | DashScope `qwen3.7-text-embedding` |
 | 检索 | Chroma、BM25、jieba、RRF、DashScope Rerank |
@@ -76,6 +83,29 @@ flowchart LR
 
 - 管理岗位投递状态、使用的简历版本、投递时间和备注。
 - 将岗位、匹配分析、简历版本、投递状态串成完整求职流程。
+- 事件时间线：记录状态流转、面试轮次、跟进提醒和 Offer，前端以时间线展示。
+
+### 面试题库
+
+- 手动录入或 AI 批量生成面试题，按题型（技术/行为/项目/HR/情景）、难度和标签分类。
+- 沉淀作答记录与自评，支持 AI 四维评估（内容/逻辑/证据/相关性）和复盘笔记。
+- 面试资料目录 `面试问答/` 同时作为 RAG 默认参考资料源。
+
+### 模拟面试
+
+- 选定岗位后 AI 自动出题，逐轮作答；每轮生成针对性追问与四项评分。
+- **追问基于履历证据深挖**：把已验证的项目/技能证据注入 Prompt，要求围绕具体细节（技术选型、量化结果、个人贡献）追问。
+- 完成后生成综合报告：总分、维度得分、优势、短板、改进建议与录用倾向。
+- **文字 / 语音双模式**：语音模式用 `qwen3.5-omni-plus` 全模态模型，麦克风录音 → 自动转写 → 评分 → 语音播报追问；面试官题目也可语音播放。
+- 复用项目已有的 DashScope 配置；模型不可用时自动降级为规则题库与评分，离线可用。
+
+### 求职工作台
+
+- **投递看板**：按状态分列，展示投递天数、匹配分，逾期 7 天以上自动高亮。
+- **日历视图**：汇总投递时间、面试轮次、跟进提醒、Offer 日期。
+- **Offer 对比**：横向对比公司、岗位、地点、薪资、入职日期与回复截止。
+- **数据看板**：投递漏斗、近 30 天趋势、匹配分/面试分、反馈采纳率、Agent 成功率。
+- **导入导出**：全量 JSON 备份/恢复（按主键去重）、投递数据 CSV 导出。
 
 ### 参考资料库
 
@@ -102,76 +132,79 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 后端环境
+### 方式一：Docker Compose（推荐，一键启动前后端）
 
-```powershell
-conda activate Agent
+前置条件：安装 Docker 与 Docker Compose v2。
+
+```bash
+# 1. 准备配置（填写 DASHSCOPE_API_KEY）
+cp .env.example .env
+
+# 2. 一键构建并启动
+docker compose up -d --build
+
+# 3. 查看状态
+docker compose ps
+```
+
+- 前端页面：<http://127.0.0.1:5173/>
+- 后端 API 文档：<http://127.0.0.1:8000/docs>
+- 健康检查：<http://127.0.0.1:8000/health>
+
+端口可通过 `.env` 中的 `BACKEND_PORT` / `FRONTEND_PORT` 修改。详细命令见 `Makefile`（`make help`）。
+
+### 方式二：本地环境启动
+
+前置条件：Python 3.10+、Node.js 20+。
+
+```bash
+# 1. 创建虚拟环境并安装依赖
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-```
 
-复制 `.env.example` 为 `.env`，配置 DashScope：
+# 2. 准备配置
+cp .env.example .env               # Windows: copy .env.example .env
+# 编辑 .env，填入 DASHSCOPE_API_KEY
 
-```env
-DASHSCOPE_API_KEY=your_dashscope_api_key_here
-DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-OPENAI_MODEL=glm-5.2
-OPENAI_EMBEDDING_MODEL=qwen3.7-text-embedding
-```
-
-启动 FastAPI：
-
-```powershell
-cd E:\Agent应用开发
+# 3. 启动后端（终端 1）
 python -m uvicorn api.main:app --reload --port 8000
-```
 
-API 文档：
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-### 2. 前端环境
-
-```powershell
-cd E:\Agent应用开发\frontend
+# 4. 启动前端（终端 2）
+cd frontend
 npm install
 npm run dev
 ```
 
-前端页面：
+- 前端页面：<http://127.0.0.1:5173/>
+- 后端 API 文档：<http://127.0.0.1:8000/docs>
 
-```text
-http://127.0.0.1:5173/
-```
-
-如果 `npm` 找不到，请确认 Node.js 已加入 PATH。本项目本地使用的 Node.js 位置为：
-
-```text
-D:\DevTools\nodejs
-```
+若使用 conda，可将虚拟环境步骤替换为 `conda create -n Agent python=3.10` 并 `conda activate Agent`；这不是必须项。
 
 ## 使用流程
 
 推荐按照下面顺序体验：
 
 ```text
-个人档案 -> 岗位库 -> 匹配分析 -> 简历定制 -> 投递记录
-                     |
-                     v
-                  参考资料库
-                     |
-                     v
-                  智能助手
+个人档案 -> 岗位库 -> 匹配分析 -> 简历定制 -> 投递记录 -> 投递事件/跟进
+                     |                          |
+                     v                          v
+                  参考资料库                 面试题库 -> 模拟面试
+                     |                          |
+                     v                          v
+                  智能助手 <----------------- 复盘与报告
 ```
 
 1. 在个人档案中录入或导入履历，并确认履历证据。
 2. 在岗位库中录入或导入目标岗位 JD。
 3. 在匹配分析中查看能力覆盖、缺口和优化建议。
 4. 在简历定制中选择岗位和证据，生成定制表述并保存版本。
-5. 在投递记录中记录投递状态和使用的简历版本。
-6. 在参考资料库中上传简历规范、面试资料、公司资料等，用 RAG 问答辅助求职。
-7. 在智能助手中用自然语言串联多个工具。
+5. 在投递记录中记录投递状态和使用的简历版本，用"事件"记录面试轮次与跟进提醒。
+6. 在面试题库中生成或录入题目，作答后查看 AI 评估并写复盘。
+7. 在模拟面试中完成一轮完整面试，可切换文字或语音作答，逐轮获得追问与综合报告。
+8. 在求职工作台中查看看板、日历、Offer 对比和数据看板；定期导出 JSON 备份。
+9. 在参考资料库中上传简历规范、面试资料、公司资料等，用 RAG 问答辅助求职。
+10. 在智能助手中用自然语言串联多个工具。
 
 ## RAG 流程
 
@@ -226,10 +259,12 @@ python migrate_json_to_sqlite.py
 
 ## 测试
 
-```powershell
+```bash
 python -m unittest discover -s tests -v
-python -m compileall app.py rag_agent.py career_store.py agent.py tools.py api_client.py db.py bm25_index.py resume_export.py api
+python -m compileall -q agent.py rag_agent.py career_store.py agent.py tools.py api_client.py db.py bm25_index.py resume_export.py api evals
 ```
+
+也可使用 `make test` / `make check`。CI（`.github/workflows/ci.yml`）会在 push / PR 时自动运行后端测试、编译检查与前端构建。
 
 当前测试覆盖：
 
@@ -251,20 +286,19 @@ python -m compileall app.py rag_agent.py career_store.py agent.py tools.py api_c
 
 稳定回归评测：
 
-```powershell
-conda activate Agent
+```bash
 python evals/multi_eval.py --live-agent --live-retrieval --k 5 --output evals/latest_multi_metrics.json
 ```
 
 默认配置下，Agent 使用 `fixture_tools` 固定生成型工具输出，真实执行路由、工具选择和错误处理；RAG 使用 `bm25_only` 作为稳定离线关键词基线。需要评估真实向量检索、BM25 融合和 Rerank 时执行：
 
-```powershell
+```bash
 python evals/multi_eval.py --live-retrieval --retrieval-mode hybrid_live --k 5
 ```
 
 需要单独测试模型自主工具选择能力时执行：
 
-```powershell
+```bash
 python evals/multi_eval.py --live-agent --agent-routing-modes llm_autonomy --output evals/latest_multi_metrics.json
 ```
 
@@ -276,17 +310,45 @@ python evals/multi_eval.py --live-agent --agent-routing-modes llm_autonomy --out
 
 项目描述：
 
-> 设计并实现一个前后端分离的智能求职系统，支持个人履历管理、岗位 JD 解析、岗位匹配分析、简历定制生成、投递记录管理和参考资料库 RAG 问答。系统前端采用 Vue3 + TypeScript + Element Plus，后端采用 FastAPI + SQLite，RAG 部分使用 DashScope Embedding、Chroma、BM25、RRF 和 Rerank，Agent 部分基于 LangChain Tool Calling 封装岗位查询、履历证据、匹配分析、简历定制和资料库问答等工具。
+> 设计并实现一个前后端分离的智能求职系统，支持个人履历管理、岗位 JD 解析、岗位匹配分析、简历定制生成、投递流程追踪、面试题库与 AI 模拟面试（含语音）、求职数据看板、参考资料库 RAG 问答。系统前端采用 Vue3 + TypeScript + Element Plus，后端采用 FastAPI + SQLite，RAG 部分使用 DashScope Embedding、Chroma、BM25、RRF 和 Rerank，Agent 部分基于 LangChain Tool Calling 封装岗位查询、履历证据、匹配分析、简历定制和资料库问答等工具。
 
 项目成果：
 
-- 构建从“个人档案 -> 岗位库 -> 匹配分析 -> 简历定制 -> 投递记录”的完整求职工作流。
+- 构建从“个人档案 -> 岗位库 -> 匹配分析 -> 简历定制 -> 投递记录 -> 面试训练”的完整求职工作流。
 - 实现向量检索 + BM25 的混合召回，并通过 RRF 融合排序、阈值过滤和 rerank 提升检索质量。
 - 封装 8 个求职工具供 Agent 自主调用，支持多步工具执行和前端过程展示。
+- 实现面试题库、作答复盘与 AI 模拟面试：逐轮追问、四维评分、综合报告；追问绑定已验证履历证据深挖，模型不可用时自动降级。
+- 基于 qwen3.5-omni-plus 实现语音面试：音频输入转写、语音播报追问，支持文字/语音双模式。
+- 投递模块扩展为看板、日历、事件时间线、逾期提醒与 Offer 对比；提供全量 JSON/CSV 导入导出与求职数据看板。
 - 支持简历定制版本保存与 Word / PDF 导出，降低针对不同岗位修改简历的重复成本。
+- 提供 Docker Compose 一键部署、GitHub Actions CI 与 120 项自动化测试。
+
+## 项目结构
+
+```text
+.
+├── agent.py / rag_agent.py / career_store.py / db.py   # 核心业务与 Agent
+├── interview_engine.py     # AI 面试引擎（出题/证据深挖追问/评分/报告，含离线降级）
+├── voice_engine.py         # 语音引擎（qwen3.5-omni-plus 音频输入输出）
+├── api/                    # FastAPI 路由（含 /health、面试、语音、工作区 API）
+├── frontend/               # Vue 3 前端（面试题库、模拟面试、工作台、投递事件）
+├── documents/              # RAG 内置参考文档
+├── 面试问答/                # RAG 默认参考资料目录（见 rag_agent.py DEFAULT_REFERENCE_DIRS）
+├── evals/                  # 多测评集评估
+├── tests/                  # 120 项单元测试
+├── docs/                   # 设计文档、升级方案、截图
+├── data/                   # 运行时数据（SQLite / Chroma / BM25 / 上传文件，不入 Git）
+├── nexusai/                # 第三方项目副本，与本系统无关，已加入 .gitignore
+├── Dockerfile / docker-compose.yml                    # 容器化部署
+├── Makefile                # 常用命令入口（make help 查看）
+└── .github/workflows/ci.yml                           # 持续集成
+```
 
 ## 注意事项
 
-- `.env`、`data/`、`output/`、`tmp/`、`frontend/node_modules/`、`frontend/dist/` 不应提交到 Git。
+- `.env`、`data/`、`output/`、`tmp/`、`frontend/node_modules/`、`frontend/dist/`、`nexusai/` 不应提交到 Git，已写入 `.gitignore`。
+- `requirements.txt` 固定为已验证版本；升级 LangChain 大版本前请先跑全套测试。
 - 聊天模型和嵌入模型不要混用：聊天模型负责理解和生成，嵌入模型负责向量化。
+- 语音面试使用 `qwen3.5-omni-plus`（可通过 `OMNI_MODEL` 覆盖），音色可用 `OMNI_VOICE` 配置，默认 Tina；音频输入需小于 10MB。语音接口不可用时前端自动降级为文字作答。
 - AI 生成的简历建议必须基于用户确认过的履历证据，不应凭空补经历。
+- `nexusai/` 是早期学习的第三方项目副本，不属于本系统，建议移出仓库目录单独保存。

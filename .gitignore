@@ -11,3 +11,10 @@ tmp/
 evals/latest_*.json
 frontend/node_modules/
 frontend/dist/
+
+# 第三方项目副本（与本仓库无关，仅本地参考）
+nexusai/
+
+# 构建与缓存
+*.egg-info/
+.coverage

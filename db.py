@@ -27,6 +27,11 @@ _JSON_FIELDS: dict[str, set[str]] = {
     "rag_history": {"sources"},
     "agent_runs": {"context", "memory_snapshot"},
     "agent_tool_calls": {"tool_input"},
+    "interview_questions": {"tags", "reference_points"},
+    "interview_answers": {"self_rating_tags"},
+    "mock_interviews": {"question_ids", "report", "dimension_scores"},
+    "mock_interview_turns": {"followups", "scores", "highlights", "improvements"},
+    "application_events": {"payload"},
 }
 
 _BOOL_FIELDS: dict[str, set[str]] = {
@@ -178,6 +183,77 @@ CREATE TABLE IF NOT EXISTS agent_tool_calls (
     error_message TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (run_id) REFERENCES agent_runs(run_id) ON DELETE CASCADE
+);
+
+-- 面试题库：沉淀题目、考察点与参考答案
+CREATE TABLE IF NOT EXISTS interview_questions (
+    question_id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'technical',
+    difficulty TEXT NOT NULL DEFAULT 'medium',
+    question TEXT NOT NULL,
+    reference_points TEXT NOT NULL DEFAULT '[]',
+    tags TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+-- 面试作答记录：练习答案、自评与 AI 反馈
+CREATE TABLE IF NOT EXISTS interview_answers (
+    answer_id TEXT PRIMARY KEY,
+    question_id TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    self_rating INTEGER NOT NULL DEFAULT 0,
+    self_rating_tags TEXT NOT NULL DEFAULT '[]',
+    ai_score REAL,
+    ai_feedback TEXT NOT NULL DEFAULT '',
+    review_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (question_id) REFERENCES interview_questions(question_id) ON DELETE CASCADE
+);
+
+-- 模拟面试会话：一次完整面试
+CREATE TABLE IF NOT EXISTS mock_interviews (
+    interview_id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL DEFAULT '',
+    target_role TEXT NOT NULL DEFAULT '',
+    interview_type TEXT NOT NULL DEFAULT 'technical',
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    question_ids TEXT NOT NULL DEFAULT '[]',
+    current_index INTEGER NOT NULL DEFAULT 0,
+    dimension_scores TEXT NOT NULL DEFAULT '{}',
+    total_score REAL,
+    report TEXT NOT NULL DEFAULT '{}',
+    summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+-- 模拟面试轮次：每轮问答、追问与评分
+CREATE TABLE IF NOT EXISTS mock_interview_turns (
+    turn_id TEXT PRIMARY KEY,
+    interview_id TEXT NOT NULL,
+    step_index INTEGER NOT NULL DEFAULT 0,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL DEFAULT '',
+    followups TEXT NOT NULL DEFAULT '[]',
+    scores TEXT NOT NULL DEFAULT '{}',
+    feedback TEXT NOT NULL DEFAULT '',
+    highlights TEXT NOT NULL DEFAULT '[]',
+    improvements TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (interview_id) REFERENCES mock_interviews(interview_id) ON DELETE CASCADE
+);
+
+-- 投递事件：状态流转、面试轮次、跟进提醒
+CREATE TABLE IF NOT EXISTS application_events (
+    event_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL,
+    event_type TEXT NOT NULL DEFAULT 'status_change',
+    payload TEXT NOT NULL DEFAULT '{}',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (application_id) REFERENCES applications(application_id) ON DELETE CASCADE
 );
 """
 
@@ -580,6 +656,138 @@ class Database:
                 (run_id,),
             ).fetchall()
             return [self._row_to_dict("agent_tool_calls", dict(r)) for r in rows]
+
+    # ---- Interview questions ----
+
+    def add_interview_question(self, data: dict) -> dict:
+        return self._insert("interview_questions", data)
+
+    def list_interview_questions(
+        self, job_id: str = "", category: str = ""
+    ) -> list[dict]:
+        clauses, params = [], []
+        if job_id:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM interview_questions{where} ORDER BY created_at DESC",
+                params,
+            ).fetchall()
+            return [self._row_to_dict("interview_questions", dict(r)) for r in rows]
+
+    def delete_interview_question(self, question_id: str) -> bool:
+        return self._delete("interview_questions", "question_id", question_id)
+
+    # ---- Interview answers ----
+
+    def add_interview_answer(self, data: dict) -> dict:
+        return self._insert("interview_answers", data)
+
+    def list_interview_answers(self, question_id: str = "") -> list[dict]:
+        where = " WHERE question_id = ?" if question_id else ""
+        params = [question_id] if question_id else []
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM interview_answers{where} ORDER BY created_at DESC",
+                params,
+            ).fetchall()
+            return [self._row_to_dict("interview_answers", dict(r)) for r in rows]
+
+    def update_interview_answer(self, answer_id: str, data: dict) -> dict:
+        return self._update("interview_answers", "answer_id", answer_id, data)
+
+    def delete_interview_answer(self, answer_id: str) -> bool:
+        return self._delete("interview_answers", "answer_id", answer_id)
+
+    # ---- Mock interviews ----
+
+    def add_mock_interview(self, data: dict) -> dict:
+        return self._insert("mock_interviews", data)
+
+    def get_mock_interview(self, interview_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM mock_interviews WHERE interview_id = ?", (interview_id,)
+            ).fetchone()
+            return self._row_to_dict("mock_interviews", dict(row)) if row else None
+
+    def list_mock_interviews(self, limit: int = 50) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mock_interviews ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [self._row_to_dict("mock_interviews", dict(r)) for r in rows]
+
+    def update_mock_interview(self, interview_id: str, data: dict) -> dict:
+        return self._update("mock_interviews", "interview_id", interview_id, data)
+
+    def delete_mock_interview(self, interview_id: str) -> bool:
+        return self._delete("mock_interviews", "interview_id", interview_id)
+
+    # ---- Mock interview turns ----
+
+    def add_mock_interview_turn(self, data: dict) -> dict:
+        return self._insert("mock_interview_turns", data)
+
+    def list_mock_interview_turns(self, interview_id: str) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mock_interview_turns WHERE interview_id = ? ORDER BY step_index",
+                (interview_id,),
+            ).fetchall()
+            return [self._row_to_dict("mock_interview_turns", dict(r)) for r in rows]
+
+    # ---- Application events ----
+
+    def add_application_event(self, data: dict) -> dict:
+        return self._insert("application_events", data)
+
+    def list_application_events(self, application_id: str = "") -> list[dict]:
+        where = " WHERE application_id = ?" if application_id else ""
+        params = [application_id] if application_id else []
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM application_events{where} ORDER BY created_at DESC",
+                params,
+            ).fetchall()
+            return [self._row_to_dict("application_events", dict(r)) for r in rows]
+
+    def delete_application_event(self, event_id: str) -> bool:
+        return self._delete("application_events", "event_id", event_id)
+
+    # ---- Generic CRUD helpers ----
+
+    def _insert(self, table: str, data: dict) -> dict:
+        row = self._dict_to_row(table, data)
+        cols = list(row.keys())
+        placeholders = ", ".join(["?"] * len(cols))
+        col_names = ", ".join(cols)
+        with self._connect() as conn:
+            conn.execute(
+                f"INSERT INTO {table} ({col_names}) VALUES ({placeholders})",
+                [row[c] for c in cols],
+            )
+        return data
+
+    def _update(self, table: str, key: str, key_value: str, data: dict) -> dict:
+        row = self._dict_to_row(table, data)
+        set_clause = ", ".join(f"{k} = ?" for k in row)
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE {table} SET {set_clause} WHERE {key} = ?",
+                [*row.values(), key_value],
+            )
+        return data
+
+    def _delete(self, table: str, key: str, key_value: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(f"DELETE FROM {table} WHERE {key} = ?", (key_value,))
+            return cursor.rowcount > 0
 
     # ---- Helpers ----
 

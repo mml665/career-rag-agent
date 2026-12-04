@@ -1,0 +1,23 @@
+.git
+.gitignore
+.idea
+__pycache__
+*.py[cod]
+.pytest_cache
+.env
+.venv/
+
+data/
+output/
+tmp/
+evals/latest_*.json
+
+frontend/node_modules/
+frontend/dist/
+frontend/.env*
+
+docs/
+nexusai/
+
+# 注意：documents/ 与 面试问答/ 是 RAG 的内置资料源（见 rag_agent.py），
+# 必须保留（含其中的 .md 文件），否则容器内资料库为空。

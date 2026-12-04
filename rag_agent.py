@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
@@ -1031,12 +1032,28 @@ class RagAssistant:
         )
 
     def _embeddings(self) -> DashScopeMultimodalEmbeddings:
+        requested = os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+        model = self._resolve_embedding_model(requested)
         return DashScopeMultimodalEmbeddings(
             api_key=dashscope_api_key(),
-            model=os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL),
+            model=model,
             endpoint=os.getenv("DASHSCOPE_EMBEDDING_URL", DEFAULT_DASHSCOPE_EMBEDDING_URL),
             dimension=int(os.getenv("DASHSCOPE_EMBEDDING_DIMENSION", "768")),
         )
+
+    @staticmethod
+    def _resolve_embedding_model(requested: str) -> str:
+        """异步批量向量模型（*-async-v2）需要任务提交+轮询的两步接口，
+        不兼容实时嵌入调用，自动回退到已验证可用的同步向量模型。"""
+        if "-async-" in requested.lower() or requested.lower().startswith("text-embedding-async"):
+            fallback = DEFAULT_EMBEDDING_MODEL
+            logging.getLogger(__name__).warning(
+                "向量模型 %s 为异步批量接口（提交任务+轮询结果），不支持实时嵌入调用，已回退到 %s。",
+                requested,
+                fallback,
+            )
+            return fallback
+        return requested
 
     def _vectorstore(self) -> Chroma:
         return Chroma(

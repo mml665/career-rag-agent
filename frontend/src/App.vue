@@ -10,6 +10,9 @@ const navItems = [
   { path: '/analysis', title: '匹配分析', icon: 'DataAnalysis' },
   { path: '/resume', title: '简历定制', icon: 'Document' },
   { path: '/applications', title: '投递记录', icon: 'Promotion' },
+  { path: '/interview', title: '面试题库', icon: 'EditPen' },
+  { path: '/mock-interview', title: '模拟面试', icon: 'Microphone' },
+  { path: '/workspace', title: '求职工作台', icon: 'DataBoard' },
   { path: '/library', title: '参考资料库', icon: 'Collection' },
   { path: '/agent', title: '智能助手', icon: 'ChatDotRound' },
 ]
@@ -31,7 +34,7 @@ const navItems = [
       </router-link>
     </nav>
     <div class="sidebar-footer">
-      <el-text type="info" size="small">v1.0.0</el-text>
+      <el-text type="info" size="small">v1.1.0</el-text>
     </div>
   </div>
   <main class="main-content">

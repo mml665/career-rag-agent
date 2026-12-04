@@ -1,11 +1,30 @@
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from rag_agent import RagAssistant, RagConfig
+
+
+@contextmanager
+def _env_key(key: str, value: str):
+    """只备份/恢复单个环境变量。
+
+    不用 unittest.mock.patch.dict(os.environ, ...)：其恢复逻辑会对快照里的
+    全部变量逐一 putenv，Windows 32KB 限制下遇到机器级超长变量（如
+    ACC_PRODUCT_CONFIG_V3）会抛 ValueError。
+    """
+    original = os.environ.get(key)
+    os.environ[key] = value
+    try:
+        yield
+    finally:
+        if original is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = original
 
 
 class StubChatModel:
@@ -58,7 +77,7 @@ class JobRequirementsExtractionTests(unittest.TestCase):
             )
             assistant._llm = lambda: StubChatModel(response)
 
-            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-key"}):
+            with _env_key("DASHSCOPE_API_KEY", "test-key"):
                 extraction = assistant.extract_job_requirements("要求熟悉 Python，可实习三个月。")
 
             self.assertEqual(extraction.required_skills, ["Python"])
@@ -74,7 +93,7 @@ class JobRequirementsExtractionTests(unittest.TestCase):
             )
             raw_description = "示例科技招聘 Agent 实习生，工作地点杭州，要求 Python 与 RAG。"
 
-            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-key"}):
+            with _env_key("DASHSCOPE_API_KEY", "test-key"):
                 extraction = assistant.extract_job_posting_text(raw_description)
 
             self.assertEqual(extraction.company, "示例科技")
@@ -91,7 +110,7 @@ class JobRequirementsExtractionTests(unittest.TestCase):
                 '"required_skills":["Python"],"preferred_skills":[],"internship_requirements":[]}'
             )
 
-            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-key"}):
+            with _env_key("DASHSCOPE_API_KEY", "test-key"):
                 extraction = assistant.extract_job_upload(
                     "岗位说明.txt", "要求熟悉 Python。".encode("utf-8")
                 )
@@ -122,7 +141,7 @@ class JobRequirementsExtractionTests(unittest.TestCase):
                 '{"name":"张三","target_role":"Agent 实习生","project":"实现 RAG。"}'
             )
 
-            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-key"}):
+            with _env_key("DASHSCOPE_API_KEY", "test-key"):
                 extraction = assistant.extract_resume_text("张三\\n项目：实现 RAG。")
 
             self.assertEqual(extraction.target_role, "Agent 实习生")
@@ -138,7 +157,7 @@ class JobRequirementsExtractionTests(unittest.TestCase):
                 '"gap_notes":"暂无。"}'
             )
 
-            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-key"}):
+            with _env_key("DASHSCOPE_API_KEY", "test-key"):
                 result = assistant.tailor_resume(
                     job_description="需要 Python 与 RAG。",
                     evidence=["使用 Python 完成 RAG 资料检索问答。"],
@@ -185,7 +204,7 @@ class JobRequirementsExtractionTests(unittest.TestCase):
             assistant._embeddings = lambda: StubEmbeddings()
             assistant._llm = lambda: StubChatModel("证据支持 RAG，尚缺部署经验。")
 
-            with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test-key"}):
+            with _env_key("DASHSCOPE_API_KEY", "test-key"):
                 result = assistant.analyze_semantic_match(
                     job_description="需要 RAG 开发能力。",
                     evidence=[("evidence_a", "实现 RAG。"), ("evidence_b", "熟悉绘图。")],

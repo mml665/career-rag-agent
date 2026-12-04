@@ -36,6 +36,24 @@ FEEDBACK_ISSUE_TYPES = {
     "other",
 }
 
+# 面试题库分类与难度
+INTERVIEW_CATEGORIES = {
+    "technical": "技术面",
+    "behavioral": "行为面",
+    "project": "项目深挖",
+    "hr": "HR 面",
+    "scenario": "情景题",
+}
+INTERVIEW_DIFFICULTIES = {"easy", "medium", "hard"}
+MOCK_INTERVIEW_TYPES = {"technical", "behavioral", "project", "mixed"}
+APPLICATION_EVENT_TYPES = {
+    "status_change": "状态变更",
+    "interview": "面试轮次",
+    "follow_up": "跟进提醒",
+    "note": "备注",
+    "offer": "Offer",
+}
+
 
 @dataclass
 class ProfileEvidence:
@@ -173,6 +191,74 @@ class AgentToolCallRecord:
     tool_output: str = ""
     latency_ms: int = 0
     error_message: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class InterviewQuestion:
+    question_id: str
+    job_id: str = ""
+    category: str = "technical"
+    difficulty: str = "medium"
+    question: str = ""
+    reference_points: list = field(default_factory=list)
+    tags: list = field(default_factory=list)
+    source: str = "manual"
+    created_at: str = ""
+
+
+@dataclass
+class InterviewAnswer:
+    answer_id: str
+    question_id: str
+    answer: str = ""
+    self_rating: int = 0
+    self_rating_tags: list = field(default_factory=list)
+    ai_score: float | None = None
+    ai_feedback: str = ""
+    review_notes: str = ""
+    created_at: str = ""
+
+
+@dataclass
+class MockInterview:
+    interview_id: str
+    job_id: str = ""
+    target_role: str = ""
+    interview_type: str = "technical"
+    status: str = "in_progress"
+    question_ids: list = field(default_factory=list)
+    current_index: int = 0
+    dimension_scores: dict = field(default_factory=dict)
+    total_score: float | None = None
+    report: dict = field(default_factory=dict)
+    summary: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+@dataclass
+class MockInterviewTurn:
+    turn_id: str
+    interview_id: str
+    step_index: int = 0
+    question: str = ""
+    answer: str = ""
+    followups: list = field(default_factory=list)
+    scores: dict = field(default_factory=dict)
+    feedback: str = ""
+    highlights: list = field(default_factory=list)
+    improvements: list = field(default_factory=list)
+    created_at: str = ""
+
+
+@dataclass
+class ApplicationEvent:
+    event_id: str
+    application_id: str
+    event_type: str = "status_change"
+    payload: dict = field(default_factory=dict)
+    note: str = ""
     created_at: str = ""
 
 
@@ -755,6 +841,284 @@ class CareerStore:
             return False
         self._write_records(self.applications_path, [asdict(item) for item in kept])
         return True
+
+    # ---- Interview question bank ----
+
+    def add_interview_question(
+        self,
+        question: str,
+        job_id: str = "",
+        category: str = "technical",
+        difficulty: str = "medium",
+        reference_points: list | None = None,
+        tags: list | None = None,
+        source: str = "manual",
+    ) -> InterviewQuestion:
+        if category not in INTERVIEW_CATEGORIES:
+            raise ValueError(f"不支持的面试题型：{category}")
+        if difficulty not in INTERVIEW_DIFFICULTIES:
+            raise ValueError(f"不支持的难度：{difficulty}")
+        record = InterviewQuestion(
+            question_id=self._new_id("q"),
+            job_id=job_id,
+            category=category,
+            difficulty=difficulty,
+            question=question.strip(),
+            reference_points=reference_points or [],
+            tags=self._unique_items(tags or []),
+            source=source,
+            created_at=self._timestamp(),
+        )
+        if not self._db:
+            raise RuntimeError("面试功能需要 SQLite 模式（db_path）。")
+        self._db.add_interview_question(asdict(record))
+        return record
+
+    def list_interview_questions(
+        self, job_id: str = "", category: str = ""
+    ) -> list[InterviewQuestion]:
+        if not self._db:
+            return []
+        return [
+            InterviewQuestion(**item)
+            for item in self._db.list_interview_questions(job_id, category)
+        ]
+
+    def delete_interview_question(self, question_id: str) -> bool:
+        if not self._db:
+            return False
+        return self._db.delete_interview_question(question_id)
+
+    # ---- Interview answers ----
+
+    def add_interview_answer(
+        self,
+        question_id: str,
+        answer: str,
+        self_rating: int = 0,
+        self_rating_tags: list | None = None,
+        ai_score: float | None = None,
+        ai_feedback: str = "",
+        review_notes: str = "",
+    ) -> InterviewAnswer:
+        if not self._db:
+            raise RuntimeError("面试功能需要 SQLite 模式（db_path）。")
+        if not self._db.list_interview_questions(question_id):
+            # list_interview_questions 不支持按 id 查，直接校验题库
+            all_questions = self._db.list_interview_questions()
+            if not any(q["question_id"] == question_id for q in all_questions):
+                raise ValueError("未找到该面试题。")
+        record = InterviewAnswer(
+            answer_id=self._new_id("ans"),
+            question_id=question_id,
+            answer=answer.strip(),
+            self_rating=self_rating,
+            self_rating_tags=self_rating_tags or [],
+            ai_score=ai_score,
+            ai_feedback=ai_feedback,
+            review_notes=review_notes,
+            created_at=self._timestamp(),
+        )
+        self._db.add_interview_answer(asdict(record))
+        return record
+
+    def list_interview_answers(self, question_id: str = "") -> list[InterviewAnswer]:
+        if not self._db:
+            return []
+        return [
+            InterviewAnswer(**item)
+            for item in self._db.list_interview_answers(question_id)
+        ]
+
+    def update_interview_answer(
+        self,
+        answer_id: str,
+        review_notes: str | None = None,
+        ai_score: float | None = None,
+        ai_feedback: str | None = None,
+        self_rating: int | None = None,
+    ) -> InterviewAnswer | None:
+        if not self._db:
+            return None
+        answers = self._db.list_interview_answers()
+        match = next((a for a in answers if a["answer_id"] == answer_id), None)
+        if not match:
+            return None
+        updates = {}
+        if review_notes is not None:
+            updates["review_notes"] = review_notes
+        if ai_score is not None:
+            updates["ai_score"] = ai_score
+        if ai_feedback is not None:
+            updates["ai_feedback"] = ai_feedback
+        if self_rating is not None:
+            updates["self_rating"] = self_rating
+        if updates:
+            self._db.update_interview_answer(answer_id, updates)
+        merged = {**match, **updates}
+        return InterviewAnswer(**merged)
+
+    def delete_interview_answer(self, answer_id: str) -> bool:
+        if not self._db:
+            return False
+        return self._db.delete_interview_answer(answer_id)
+
+    # ---- Mock interviews ----
+
+    def add_mock_interview(
+        self,
+        job_id: str = "",
+        target_role: str = "",
+        interview_type: str = "technical",
+        question_ids: list | None = None,
+    ) -> MockInterview:
+        if interview_type not in MOCK_INTERVIEW_TYPES:
+            raise ValueError(f"不支持的面试类型：{interview_type}")
+        now = self._timestamp()
+        record = MockInterview(
+            interview_id=self._new_id("mi"),
+            job_id=job_id,
+            target_role=target_role,
+            interview_type=interview_type,
+            question_ids=question_ids or [],
+            created_at=now,
+            updated_at=now,
+        )
+        if not self._db:
+            raise RuntimeError("面试功能需要 SQLite 模式（db_path）。")
+        self._db.add_mock_interview(asdict(record))
+        return record
+
+    def get_mock_interview(self, interview_id: str) -> MockInterview | None:
+        if not self._db:
+            return None
+        data = self._db.get_mock_interview(interview_id)
+        return MockInterview(**data) if data else None
+
+    def list_mock_interviews(self, limit: int = 50) -> list[MockInterview]:
+        if not self._db:
+            return []
+        return [MockInterview(**item) for item in self._db.list_mock_interviews(limit)]
+
+    def update_mock_interview(
+        self,
+        interview_id: str,
+        status: str | None = None,
+        current_index: int | None = None,
+        question_ids: list | None = None,
+        dimension_scores: dict | None = None,
+        total_score: float | None = None,
+        report: dict | None = None,
+        summary: str | None = None,
+    ) -> MockInterview | None:
+        if not self._db:
+            return None
+        current = self._db.get_mock_interview(interview_id)
+        if not current:
+            return None
+        updates = {"updated_at": self._timestamp()}
+        if status is not None:
+            updates["status"] = status
+        if current_index is not None:
+            updates["current_index"] = current_index
+        if question_ids is not None:
+            updates["question_ids"] = question_ids
+        if dimension_scores is not None:
+            updates["dimension_scores"] = dimension_scores
+        if total_score is not None:
+            updates["total_score"] = total_score
+        if report is not None:
+            updates["report"] = report
+        if summary is not None:
+            updates["summary"] = summary
+        self._db.update_mock_interview(interview_id, updates)
+        return MockInterview(**{**current, **updates})
+
+    def delete_mock_interview(self, interview_id: str) -> bool:
+        if not self._db:
+            return False
+        return self._db.delete_mock_interview(interview_id)
+
+    # ---- Mock interview turns ----
+
+    def add_mock_interview_turn(
+        self,
+        interview_id: str,
+        step_index: int,
+        question: str,
+        answer: str = "",
+        followups: list | None = None,
+        scores: dict | None = None,
+        feedback: str = "",
+        highlights: list | None = None,
+        improvements: list | None = None,
+    ) -> MockInterviewTurn:
+        if not self._db:
+            raise RuntimeError("面试功能需要 SQLite 模式（db_path）。")
+        record = MockInterviewTurn(
+            turn_id=self._new_id("turn"),
+            interview_id=interview_id,
+            step_index=step_index,
+            question=question.strip(),
+            answer=answer.strip(),
+            followups=followups or [],
+            scores=scores or {},
+            feedback=feedback,
+            highlights=highlights or [],
+            improvements=improvements or [],
+            created_at=self._timestamp(),
+        )
+        self._db.add_mock_interview_turn(asdict(record))
+        return record
+
+    def list_mock_interview_turns(self, interview_id: str) -> list[MockInterviewTurn]:
+        if not self._db:
+            return []
+        return [
+            MockInterviewTurn(**item)
+            for item in self._db.list_mock_interview_turns(interview_id)
+        ]
+
+    # ---- Application events ----
+
+    def add_application_event(
+        self,
+        application_id: str,
+        event_type: str = "status_change",
+        payload: dict | None = None,
+        note: str = "",
+    ) -> ApplicationEvent:
+        if event_type not in APPLICATION_EVENT_TYPES:
+            raise ValueError(f"不支持的事件类型：{event_type}")
+        if not self._db:
+            raise RuntimeError("投递事件需要 SQLite 模式（db_path）。")
+        if not any(
+            item.application_id == application_id for item in self.list_applications()
+        ):
+            raise ValueError("未找到该投递记录。")
+        record = ApplicationEvent(
+            event_id=self._new_id("ev"),
+            application_id=application_id,
+            event_type=event_type,
+            payload=payload or {},
+            note=note,
+            created_at=self._timestamp(),
+        )
+        self._db.add_application_event(asdict(record))
+        return record
+
+    def list_application_events(self, application_id: str = "") -> list[ApplicationEvent]:
+        if not self._db:
+            return []
+        return [
+            ApplicationEvent(**item)
+            for item in self._db.list_application_events(application_id)
+        ]
+
+    def delete_application_event(self, event_id: str) -> bool:
+        if not self._db:
+            return False
+        return self._db.delete_application_event(event_id)
 
     # ---- Agent memory and audit ----
 
