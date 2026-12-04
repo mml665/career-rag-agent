@@ -75,7 +75,7 @@ def generate_interview_questions(
             (j for j in store.list_job_postings() if j.job_id == body.job_id), None
         )
         role = job.title if job else ""
-    items = _engine.generate_questions(role, body.interview_type, body.count)
+    items = _engine.generate_questions(role, body.interview_type, body.count, body.difficulty)
     created = []
     for item in items:
         created.append(
@@ -179,6 +179,83 @@ def list_mock_interviews(store: CareerStore = Depends(get_career_store)):
     return store.list_mock_interviews()
 
 
+@router.get("/interview/stats")
+def interview_stats(store: CareerStore = Depends(get_career_store)):
+    """跨会话成长趋势报告（对标 JobACE 的能力成长曲线）。"""
+    interviews = [
+        item
+        for item in store.list_mock_interviews(limit=100)
+        if item.status == "completed"
+    ]
+    interviews.sort(key=lambda item: item.updated_at or item.created_at)
+    dimensions = ["content", "logic", "evidence", "relevance"]
+
+    trend = []
+    for item in interviews:
+        report = item.report or {}
+        trend.append(
+            {
+                "interview_id": item.interview_id,
+                "target_role": item.target_role,
+                "interview_type": item.interview_type,
+                "date": (item.updated_at or item.created_at)[:10],
+                "total_score": item.total_score,
+                "dimension_scores": report.get("dimension_scores")
+                or item.dimension_scores,
+            }
+        )
+
+    # 各维度累计均分与短板定位
+    dim_totals = {key: [] for key in dimensions}
+    for session in trend:
+        scores = session["dimension_scores"] or {}
+        for key in dimensions:
+            if scores.get(key) is not None:
+                dim_totals[key].append(float(scores[key]))
+    dim_avg = {
+        key: round(sum(values) / len(values), 2)
+        for key, values in dim_totals.items()
+        if values
+    }
+    weakest = min(dim_avg, key=dim_avg.get) if dim_avg else ""
+
+    # 分类型均分
+    type_scores: dict[str, list[float]] = {}
+    for session in trend:
+        if session["total_score"] is not None:
+            type_scores.setdefault(session["interview_type"], []).append(
+                float(session["total_score"])
+            )
+
+    return {
+        "sessions": len(trend),
+        "latest_total_score": trend[-1]["total_score"] if trend else None,
+        "score_change": (
+            round(float(trend[-1]["total_score"]) - float(trend[0]["total_score"]), 2)
+            if len(trend) >= 2
+            and trend[0]["total_score"] is not None
+            and trend[-1]["total_score"] is not None
+            else None
+        ),
+        "trend": trend,
+        "dimension_averages": dim_avg,
+        "weakest_dimension": weakest,
+        "weakest_hint": (
+            {
+                "content": "内容质量偏弱：回答多泛泛而谈，建议补充具体事例与数据。",
+                "logic": "逻辑表达偏弱：建议用 STAR/结论先行结构组织回答。",
+                "evidence": "证据支撑偏弱：回答缺少量化结果与个人贡献细节。",
+                "relevance": "岗位相关性偏弱：回答未贴合 JD 关键能力，建议先做匹配分析。",
+            }.get(weakest, "")
+        ),
+        "type_averages": {
+            key: round(sum(values) / len(values), 2)
+            for key, values in type_scores.items()
+            if values
+        },
+    }
+
+
 @router.post("/interview/mock", response_model=MockInterviewResponse)
 def create_mock_interview(
     body: MockInterviewCreate, store: CareerStore = Depends(get_career_store)
@@ -192,7 +269,9 @@ def create_mock_interview(
 
     question_ids = list(body.question_ids)
     if not question_ids:
-        generated = _engine.generate_questions(role, body.interview_type, body.count)
+        generated = _engine.generate_questions(
+            role, body.interview_type, body.count, body.difficulty
+        )
         for item in generated:
             record = store.add_interview_question(
                 question=item["question"],

@@ -327,6 +327,48 @@ export interface EvaluationResult {
   feedback: string
   highlights: string[]
   improvements: string[]
+  model_answer?: string
+}
+
+export interface AtsReport {
+  job_id: string
+  company: string
+  title: string
+  total_keywords: number
+  matched_keywords: string[]
+  missing_keywords: string[]
+  coverage_score: number
+  details: Array<{ keyword: string; matched: boolean; required: boolean }>
+  suggestions: string[]
+}
+
+export interface FollowUpItem {
+  event_id: string
+  application_id: string
+  company: string
+  job_title: string
+  action: string
+  due_date: string
+  overdue: boolean
+  today: boolean
+}
+
+export interface InterviewStats {
+  sessions: number
+  latest_total_score: number | null
+  score_change: number | null
+  trend: Array<{
+    interview_id: string
+    target_role: string
+    interview_type: string
+    date: string
+    total_score: number | null
+    dimension_scores: Record<string, number>
+  }>
+  dimension_averages: Record<string, number>
+  weakest_dimension: string
+  weakest_hint: string
+  type_averages: Record<string, number>
 }
 
 export interface ApplicationEvent {

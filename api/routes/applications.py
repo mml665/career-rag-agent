@@ -16,6 +16,14 @@ def list_applications(store: CareerStore = Depends(get_career_store)):
     return store.list_applications()
 
 
+@router.get("/applications/follow-ups")
+def pending_followups(
+    days: int = 7, store: CareerStore = Depends(get_career_store)
+):
+    """待处理的投递跟进提醒（含逾期与未来 days 天内到期）。"""
+    return store.pending_followups(days=days)
+
+
 @router.post("/applications", response_model=ApplicationRecordResponse)
 def add_application(
     body: ApplicationRecordCreate, store: CareerStore = Depends(get_career_store)

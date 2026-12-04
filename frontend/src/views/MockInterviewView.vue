@@ -11,14 +11,20 @@ import {
   voiceSpeak,
   voiceAnswerMock,
 } from '@/api/interviews'
+import { getInterviewStats } from '@/api/interviews'
 import { listJobs } from '@/api/jobs'
-import type { MockInterview, InterviewTurn, InterviewReport, JobPosting } from '@/api/types'
+import type { MockInterview, InterviewTurn, InterviewReport, JobPosting, InterviewStats } from '@/api/types'
 
 const interviews = ref<MockInterview[]>([])
 const jobs = ref<JobPosting[]>([])
 const loading = ref(false)
+const stats = ref<InterviewStats | null>(null)
 
-const createForm = ref({ job_id: '', target_role: '', interview_type: 'mixed', count: 3 })
+const dimLabels: Record<string, string> = {
+  content: '内容质量', logic: '逻辑表达', evidence: '证据支撑', relevance: '岗位相关性',
+}
+
+const createForm = ref({ job_id: '', target_role: '', interview_type: 'mixed', difficulty: 'mixed', count: 3 })
 const active = ref<MockInterview | null>(null)
 const turns = ref<InterviewTurn[]>([])
 const currentQuestion = ref('')
@@ -139,8 +145,10 @@ async function toggleRecord() {
 
 async function applyVoiceResult(res: {
   followup: string; is_last: boolean; report: InterviewReport | null
+  evaluation?: { model_answer?: string } | null
 }) {
   currentFollowup.value = res.followup
+  lastModelAnswer.value = res.evaluation?.model_answer || ''
   if (res.is_last && res.report) {
     report.value = res.report
     showReport.value = true
@@ -164,9 +172,14 @@ async function applyVoiceResult(res: {
 }
 
 const typeLabels: Record<string, string> = {
-  technical: '技术面', behavioral: '行为面', project: '项目深挖', mixed: '综合面试',
+  technical: '技术面', behavioral: '行为面', project: '项目深挖',
+  scenario: '情景面', hr: 'HR 面', english: '英文面', mixed: '综合面试',
+}
+const difficultyLabels: Record<string, string> = {
+  easy: '简单', medium: '中等', hard: '困难', mixed: '混合难度',
 }
 const statusLabels: Record<string, string> = { in_progress: '进行中', completed: '已完成' }
+const lastModelAnswer = ref('')
 
 async function loadAll() {
   loading.value = true
@@ -174,6 +187,7 @@ async function loadAll() {
     const [i, j] = await Promise.all([listMockInterviews(), listJobs()])
     interviews.value = i
     jobs.value = j
+    try { stats.value = await getInterviewStats() } catch { stats.value = null }
   } finally { loading.value = false }
 }
 onMounted(loadAll)
@@ -186,6 +200,7 @@ async function handleCreate() {
     job_id: createForm.value.job_id || undefined,
     target_role: createForm.value.target_role || undefined,
     interview_type: createForm.value.interview_type,
+    difficulty: createForm.value.difficulty,
     count: createForm.value.count,
   })
   ElMessage.success('模拟面试已创建')
@@ -228,6 +243,7 @@ async function handleAnswer() {
     })
     turns.value = [...turns.value, res.turn]
     currentFollowup.value = res.followup
+    lastModelAnswer.value = res.evaluation?.model_answer || ''
     answerText.value = ''
     if (res.is_last && res.report) {
       report.value = res.report
@@ -288,6 +304,11 @@ function avgScore(scores: Record<string, number>) {
               <el-option v-for="(label, key) in typeLabels" :key="key" :label="label" :value="key" />
             </el-select>
           </el-form-item>
+          <el-form-item label="难度">
+            <el-select v-model="createForm.difficulty" style="width:100%">
+              <el-option v-for="(label, key) in difficultyLabels" :key="key" :label="label" :value="key" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="题数">
             <el-input-number v-model="createForm.count" :min="1" :max="10" style="width:100%" />
           </el-form-item>
@@ -295,6 +316,23 @@ function avgScore(scores: Record<string, number>) {
             <el-button type="primary" style="width:100%" :loading="loading" @click="handleCreate">开始面试</el-button>
           </el-form-item>
         </el-form>
+      </div>
+
+      <div class="card-section" v-if="stats && stats.sessions > 0">
+        <h3>成长趋势</h3>
+        <div class="stats-row">
+          <span>已完成 <strong>{{ stats.sessions }}</strong> 次</span>
+          <span>最新得分 <strong>{{ stats.latest_total_score ?? '-' }}</strong>/10</span>
+          <span v-if="stats.score_change !== null" :class="stats.score_change >= 0 ? 'trend-up' : 'trend-down'">
+            较首次 {{ stats.score_change >= 0 ? '+' : '' }}{{ stats.score_change }}
+          </span>
+        </div>
+        <div class="stats-row stats-dims" v-if="Object.keys(stats.dimension_averages).length">
+          <span v-for="(v, k) in stats.dimension_averages" :key="k" :class="{ 'weak-dim': k === stats?.weakest_dimension }">
+            {{ dimLabels[k] || k }} {{ v }}
+          </span>
+        </div>
+        <div v-if="stats.weakest_hint" class="weak-hint">💡 {{ stats.weakest_hint }}</div>
       </div>
 
       <div class="card-section">
@@ -338,6 +376,9 @@ function avgScore(scores: Record<string, number>) {
             </div>
             <div v-if="turn.followups?.length" class="chat-followup">
               <strong>追问：</strong>{{ turn.followups.join(' ') }}
+            </div>
+            <div v-if="idx === turns.length - 1 && lastModelAnswer" class="chat-model-answer">
+              <strong>💡 参考答案：</strong>{{ lastModelAnswer }}
             </div>
           </div>
 
@@ -431,6 +472,12 @@ function avgScore(scores: Record<string, number>) {
 .interview-title { display: flex; justify-content: space-between; align-items: center; font-weight: 500; }
 .interview-meta { font-size: 12px; color: var(--el-text-color-secondary); margin: 4px 0; }
 .empty-hint { color: var(--el-text-color-secondary); font-size: 13px; padding: 12px 0; }
+.stats-row { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--el-text-color-regular); margin-bottom: 6px; }
+.stats-dims { gap: 10px; }
+.trend-up { color: var(--el-color-success); font-weight: 600; }
+.trend-down { color: var(--el-color-danger); font-weight: 600; }
+.weak-dim { color: var(--el-color-danger); font-weight: 600; }
+.weak-hint { font-size: 12px; color: var(--el-text-color-secondary); background: var(--el-fill-color-light); padding: 6px 10px; border-radius: 6px; }
 .interview-panel { min-height: 500px; }
 .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .panel-header h3 { margin: 0; }
@@ -440,6 +487,7 @@ function avgScore(scores: Record<string, number>) {
 .chat-a { background: var(--el-fill-color-light); padding: 8px 10px; border-radius: 6px; margin-bottom: 8px; }
 .chat-feedback { font-size: 13px; color: var(--el-text-color-regular); display: flex; gap: 8px; align-items: flex-start; }
 .chat-followup { margin-top: 6px; font-size: 13px; color: var(--el-color-warning); }
+.chat-model-answer { margin-top: 8px; font-size: 13px; color: var(--el-text-color-regular); background: var(--el-color-success-light-9); padding: 8px 10px; border-radius: 6px; line-height: 1.6; }
 .current-question { background: var(--el-color-primary-light-9); padding: 10px 12px; border-radius: 6px; }
 .answer-area { margin-top: 12px; }
 .mode-switch { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -45,7 +45,15 @@ INTERVIEW_CATEGORIES = {
     "scenario": "情景题",
 }
 INTERVIEW_DIFFICULTIES = {"easy", "medium", "hard"}
-MOCK_INTERVIEW_TYPES = {"technical", "behavioral", "project", "mixed"}
+MOCK_INTERVIEW_TYPES = {
+    "technical",
+    "behavioral",
+    "project",
+    "scenario",
+    "hr",
+    "english",
+    "mixed",
+}
 APPLICATION_EVENT_TYPES = {
     "status_change": "状态变更",
     "interview": "面试轮次",
@@ -785,11 +793,73 @@ class CareerStore:
         )
         if self._db:
             self._db.add_application(asdict(record))
+            if status == "submitted":
+                self._seed_followups(record.application_id, submitted_at or timestamp)
         else:
             items = self.list_applications()
             items.append(record)
             self._write_records(self.applications_path, [asdict(item) for item in items])
         return record
+
+    def _seed_followups(self, application_id: str, base_date: str) -> None:
+        """投递成功后自动生成跟进提醒事件（对标 Huntr 的 follow-up 机制）。"""
+        try:
+            base = datetime.fromisoformat(base_date[:19])
+        except ValueError:
+            return
+        plans = [
+            (3, "发送感谢信：确认材料送达，重申意向"),
+            (7, "主动跟进：询问筛选进度，补充支撑材料"),
+            (14, "深度跟进：尝试联系 HR 或内推人，评估是否止损"),
+        ]
+        for offset, action in plans:
+            due = (base + timedelta(days=offset)).date().isoformat()
+            self._db.add_application_event(
+                asdict(
+                    ApplicationEvent(
+                        event_id=self._new_id("ev"),
+                        application_id=application_id,
+                        event_type="follow_up",
+                        payload={"due_date": due, "action": action, "status": "pending"},
+                        note=action,
+                        created_at=self._timestamp(),
+                    )
+                )
+            )
+
+    def pending_followups(self, days: int = 7) -> list[dict]:
+        """汇总所有待处理的跟进提醒（含逾期），按截止日期升序。"""
+        from datetime import date as _date
+
+        today = _date.today().isoformat()
+        horizon = (_date.today() + timedelta(days=max(days, 0))).isoformat()
+        result: list[dict] = []
+        jobs = {j.job_id: j for j in self.list_job_postings()}
+        for app in self.list_applications():
+            if app.status in {"closed", "offer"}:
+                continue
+            job = jobs.get(app.job_id)
+            for event in self.list_application_events(app.application_id):
+                if event.event_type != "follow_up":
+                    continue
+                payload = event.payload or {}
+                due = str(payload.get("due_date", ""))[:10]
+                if not due:
+                    continue
+                result.append(
+                    {
+                        "event_id": event.event_id,
+                        "application_id": app.application_id,
+                        "company": job.company if job else "",
+                        "job_title": job.title if job else "",
+                        "action": payload.get("action", event.note),
+                        "due_date": due,
+                        "overdue": due < today,
+                        "today": today <= due <= horizon,
+                    }
+                )
+        result.sort(key=lambda item: item["due_date"])
+        return result
 
     def list_applications(self) -> list[ApplicationRecord]:
         if self._db:

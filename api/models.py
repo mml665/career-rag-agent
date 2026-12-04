@@ -306,6 +306,7 @@ class InterviewQuestionCreate(BaseModel):
 class InterviewQuestionBatchCreate(BaseModel):
     role: str = ""
     interview_type: str = "technical"
+    difficulty: str = "mixed"
     count: int = 5
     job_id: str = ""
 
@@ -349,6 +350,7 @@ class AnswerEvaluateResponse(BaseModel):
     feedback: str = ""
     highlights: list = []
     improvements: list = []
+    model_answer: str = ""
 
 
 # ---- Mock interviews ----
@@ -373,6 +375,7 @@ class MockInterviewCreate(BaseModel):
     job_id: str = ""
     target_role: str = ""
     interview_type: str = "technical"
+    difficulty: str = "mixed"
     question_ids: list = []
     count: int = 3
 

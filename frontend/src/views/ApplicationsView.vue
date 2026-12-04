@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listJobs } from '@/api/jobs'
+import { listJobs, getAtsReport } from '@/api/jobs'
 import { listResumeVersions } from '@/api/resume'
 import { listApplications, addApplication, updateApplication, deleteApplication } from '@/api/applications'
 import { listAnalyses } from '@/api/analyses'
-import { listApplicationEvents, addApplicationEvent, deleteApplicationEvent } from '@/api/interviews'
-import type { JobPosting, ResumeVersion, ApplicationRecord, MatchAnalysis, ApplicationEvent } from '@/api/types'
+import { listApplicationEvents, addApplicationEvent, deleteApplicationEvent, getFollowUps } from '@/api/interviews'
+import type { JobPosting, ResumeVersion, ApplicationRecord, MatchAnalysis, ApplicationEvent, FollowUpItem, AtsReport } from '@/api/types'
 
 const jobs = ref<JobPosting[]>([])
 const versions = ref<ResumeVersion[]>([])
@@ -34,11 +34,39 @@ const statusTypes: Record<string, string> = {
 
 const newForm = ref({ job_id: '', status: 'planned', resume_version: '', resume_version_id: '', submitted_at: '', notes: '' })
 
+// 自动跟进提醒（对标 Huntr follow-up）
+const followUps = ref<FollowUpItem[]>([])
+// ATS 关键词缺口报告（对标 Jobscan）
+const atsDialog = ref(false)
+const atsLoading = ref(false)
+const atsReport = ref<AtsReport | null>(null)
+
+async function loadFollowUps() {
+  try { followUps.value = await getFollowUps(7) } catch { followUps.value = [] }
+}
+
+async function completeFollowUp(eventId: string) {
+  await deleteApplicationEvent(eventId)
+  ElMessage.success('该跟进已完成')
+  await loadFollowUps()
+}
+
+async function openAts(jobId: string) {
+  atsLoading.value = true
+  atsDialog.value = true
+  try {
+    atsReport.value = await getAtsReport(jobId)
+  } catch {
+    atsReport.value = null
+  } finally { atsLoading.value = false }
+}
+
 async function loadAll() {
   try { jobs.value = await listJobs() } catch {}
   try { versions.value = await listResumeVersions() } catch {}
   try { applications.value = await listApplications() } catch {}
   try { analyses.value = await listAnalyses() } catch {}
+  await loadFollowUps()
 }
 onMounted(loadAll)
 
@@ -178,13 +206,27 @@ async function handleDeleteEvent(id: string) {
       </el-table-column>
       <el-table-column prop="submitted_at" label="投递时间" width="120" />
       <el-table-column prop="notes" label="备注" show-overflow-tooltip />
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" size="small" text @click="openEvents(row.application_id)">事件</el-button>
+          <el-button type="warning" size="small" text @click="openAts(row.job_id)">ATS</el-button>
           <el-button type="danger" size="small" text @click="handleDelete(row.application_id)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
+  </div>
+
+  <!-- 待办跟进提醒 -->
+  <div class="card-section" v-if="followUps.length">
+    <h3>跟进提醒（{{ followUps.length }}）</h3>
+    <div v-for="f in followUps" :key="f.event_id" class="followup-item">
+      <el-tag :type="f.overdue ? 'danger' : f.today ? 'warning' : 'info'" size="small">
+        {{ f.overdue ? '已逾期' : f.today ? '本周内' : f.due_date }}
+      </el-tag>
+      <span class="followup-job">{{ f.company }} · {{ f.job_title }}</span>
+      <span class="followup-action">{{ f.action }}</span>
+      <el-button size="small" text type="primary" @click="completeFollowUp(f.event_id)">标记完成</el-button>
+    </div>
   </div>
 
   <!-- 投递事件弹窗 -->
@@ -231,9 +273,42 @@ async function handleDeleteEvent(id: string) {
     </el-timeline>
     <el-empty v-else description="暂无事件记录" :image-size="60" />
   </el-dialog>
+
+  <!-- ATS 关键词缺口报告 -->
+  <el-dialog v-model="atsDialog" title="ATS 关键词缺口报告" width="620px">
+    <div v-if="atsLoading" style="text-align:center;padding:20px"><el-icon class="is-loading">加载中...</el-icon></div>
+    <template v-else-if="atsReport">
+      <div class="ats-header">
+        <strong>{{ atsReport.company }} · {{ atsReport.title }}</strong>
+        <el-tag :type="atsReport.coverage_score >= 0.7 ? 'success' : atsReport.coverage_score >= 0.5 ? 'warning' : 'danger'">
+          覆盖率 {{ Math.round(atsReport.coverage_score * 100) }}%（{{ atsReport.matched_keywords.length }}/{{ atsReport.total_keywords }}）
+        </el-tag>
+      </div>
+      <el-progress :percentage="Math.round(atsReport.coverage_score * 100)" :stroke-width="10" style="margin:12px 0" />
+      <h4>已命中关键词</h4>
+      <div class="ats-tags">
+        <el-tag v-for="k in atsReport.matched_keywords" :key="k" type="success" size="small" style="margin:2px">{{ k }}</el-tag>
+        <span v-if="!atsReport.matched_keywords.length" class="empty-hint">暂无命中</span>
+      </div>
+      <h4>缺口关键词</h4>
+      <div class="ats-tags">
+        <el-tag v-for="k in atsReport.missing_keywords" :key="k" type="danger" size="small" style="margin:2px">{{ k }}</el-tag>
+        <span v-if="!atsReport.missing_keywords.length" class="empty-hint">全部命中，覆盖良好</span>
+      </div>
+      <h4>优化建议</h4>
+      <p v-for="(s, i) in atsReport.suggestions" :key="i" class="ats-suggestion">• {{ s }}</p>
+    </template>
+    <el-empty v-else description="报告生成失败" :image-size="60" />
+  </el-dialog>
 </template>
 
 <style scoped>
 .event-form { background: var(--el-fill-color-light); padding: 10px; border-radius: 6px; margin-bottom: 16px; }
 .event-item { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.followup-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--el-border-color-lighter); font-size: 13px; }
+.followup-job { font-weight: 500; min-width: 180px; }
+.followup-action { color: var(--el-text-color-secondary); flex: 1; }
+.ats-header { display: flex; justify-content: space-between; align-items: center; }
+.ats-tags { margin-bottom: 8px; }
+.ats-suggestion { font-size: 13px; color: var(--el-text-color-regular); margin: 4px 0; }
 </style>

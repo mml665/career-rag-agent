@@ -7,6 +7,8 @@ import type {
   InterviewTurn,
   InterviewReport,
   ApplicationEvent,
+  InterviewStats,
+  FollowUpItem,
 } from './types'
 
 // ---- 面试题库 ----
@@ -56,6 +58,7 @@ export const createMockInterview = (data: {
   job_id?: string
   target_role?: string
   interview_type?: string
+  difficulty?: string
   question_ids?: string[]
   count?: number
 }) => api.post<MockInterview>('/interview/mock', data).then((r) => r.data)
@@ -79,6 +82,12 @@ export const answerMockInterview = (
 
 export const deleteMockInterview = (id: string) =>
   api.delete(`/interview/mock/${id}`)
+
+export const getInterviewStats = () =>
+  api.get<InterviewStats>('/interview/stats').then((r) => r.data)
+
+export const getFollowUps = (days = 7) =>
+  api.get<FollowUpItem[]>('/applications/follow-ups', { params: { days } }).then((r) => r.data)
 
 // ---- 语音面试 ----
 export const voiceSpeak = (text: string) =>

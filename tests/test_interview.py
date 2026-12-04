@@ -31,6 +31,42 @@ class InterviewEngineTests(unittest.TestCase):
         self.assertTrue(all(item["question"] for item in questions))
         self.assertTrue(all(item["category"] for item in questions))
 
+    def test_generate_questions_type_specific_fallback(self):
+        engine = InterviewEngine(llm=lambda system, user: "")
+        for interview_type in ("technical", "behavioral", "scenario", "hr", "english"):
+            questions = engine.generate_questions("AI工程师", interview_type, 2)
+            self.assertEqual(len(questions), 2, interview_type)
+            self.assertTrue(all(item["question"] for item in questions))
+
+    def test_generate_questions_passes_type_and_difficulty_hints(self):
+        captured = {}
+
+        def fake_llm(system, user):
+            captured["user"] = user
+            return ""
+
+        engine = InterviewEngine(llm=fake_llm)
+        engine.generate_questions("AI工程师", "english", 2, difficulty="hard")
+        self.assertIn("英文出题", captured["user"])
+        self.assertIn("高难度", captured["user"])
+
+    def test_evaluate_fallback_includes_model_answer(self):
+        engine = InterviewEngine(llm=lambda system, user: "")
+        result = engine.evaluate("AI工程师", "题目", "我做了RAG项目并拿到了量化结果")
+        self.assertTrue(result["model_answer"].strip())
+
+    def test_evaluate_from_llm_includes_model_answer(self):
+        def fake_llm(system, user):
+            return (
+                '{"scores": {"content": 8, "logic": 8, "evidence": 7, "relevance": 8}, '
+                '"feedback": "不错", "highlights": ["结构清晰"], '
+                '"improvements": ["补充数据"], "model_answer": "参考示范回答"}'
+            )
+
+        engine = InterviewEngine(llm=fake_llm)
+        result = engine.evaluate("AI工程师", "题目", "回答")
+        self.assertEqual(result["model_answer"], "参考示范回答")
+
     def test_generate_questions_from_llm(self):
         def fake_llm(system, user):
             return (
@@ -124,6 +160,15 @@ class InterviewStoreTests(unittest.TestCase):
         )
         self.assertEqual(done.status, "completed")
         self.assertEqual(len(self.store.list_mock_interview_turns(interview.interview_id)), 1)
+
+    def test_new_mock_interview_types(self):
+        for interview_type in ("scenario", "hr", "english"):
+            session = self.store.add_mock_interview(
+                target_role="AI工程师", interview_type=interview_type
+            )
+            self.assertEqual(session.interview_type, interview_type)
+        with self.assertRaises(ValueError):
+            self.store.add_mock_interview(target_role="AI工程师", interview_type="unknown")
 
     def test_application_event(self):
         from db import Database
@@ -223,9 +268,67 @@ class InterviewApiTests(unittest.TestCase):
         self.assertTrue(data["is_last"])
         self.assertIsNotNone(data["report"])
         self.assertIn("turn_id", data["turn"])
+        self.assertTrue(data["evaluation"]["model_answer"])
 
         status = self.client.get(f"/api/interview/mock/{iid}").json()
         self.assertEqual(status["status"], "completed")
+
+        # 成长趋势：完成一次后应有 1 个会话记录
+        stats = self.client.get("/api/interview/stats").json()
+        self.assertEqual(stats["sessions"], 1)
+        self.assertIsNotNone(stats["latest_total_score"])
+        self.assertTrue(stats["weakest_hint"])
+
+    def test_followups_auto_seed_api(self):
+        job = self.client.post(
+            "/api/jobs",
+            json={
+                "company": "测试公司",
+                "title": "AI工程师",
+                "location": "上海",
+                "raw_description": "负责大模型应用开发",
+                "required_skills": ["Python", "RAG"],
+            },
+        ).json()
+        self.assertEqual(job["company"], "测试公司")
+
+        app_record = self.client.post(
+            "/api/applications",
+            json={"job_id": job["job_id"], "status": "submitted", "submitted_at": "2026-12-01"},
+        )
+        self.assertEqual(app_record.status_code, 200)
+
+        followups = self.client.get("/api/applications/follow-ups").json()
+        self.assertEqual(len(followups), 3)
+        due_dates = [item["due_date"] for item in followups]
+        self.assertEqual(due_dates, sorted(due_dates))
+        self.assertTrue(all(item["action"] for item in followups))
+
+    def test_ats_report_api(self):
+        job = self.client.post(
+            "/api/jobs",
+            json={
+                "company": "测试公司",
+                "title": "AI工程师",
+                "location": "上海",
+                "raw_description": "负责大模型应用开发，熟悉 Python 与 RAG，熟悉向量数据库",
+                "required_skills": ["Python", "RAG"],
+                "preferred_skills": ["向量数据库"],
+            },
+        ).json()
+
+        report = self.client.get(f"/api/jobs/{job['job_id']}/ats-report")
+        self.assertEqual(report.status_code, 200)
+        data = report.json()
+        self.assertIn("coverage_score", data)
+        self.assertGreaterEqual(data["total_keywords"], 3)
+        self.assertIn("Python", data["matched_keywords"] + data["missing_keywords"])
+        # required_skills 必须出现在关键词里
+        for skill in ("Python", "RAG"):
+            self.assertIn(skill, [d["keyword"] for d in data["details"]])
+
+        missing = self.client.get("/api/jobs/not-exist/ats-report")
+        self.assertEqual(missing.status_code, 404)
 
 
 if __name__ == "__main__":

@@ -19,8 +19,27 @@ SYSTEM_PROMPT = """你是一位资深技术面试官，正在对候选人进行�
 
 GENERATE_QUESTIONS_PROMPT = """目标岗位：{role}
 面试类型：{interview_type}
+{type_hint}
+题目难度要求：{difficulty}
 请生成 {count} 道面试题目，覆盖基础、项目深挖、场景应用。
 输出 JSON：{{"questions": [{{"question": "题目", "category": "technical|behavioral|project|hr|scenario", "difficulty": "easy|medium|hard", "reference_points": ["考察点1", "考察点2"]}}]}}"""
+
+# 面试类型专属指令（对齐 MORT / CoPilot Interview 的多类型面试配置）
+INTERVIEW_TYPE_HINTS = {
+    "technical": "聚焦技术栈原理、工程实践与系统设计，围绕岗位核心技能出题。",
+    "behavioral": "聚焦行为面试（STAR 法则）：团队协作、冲突处理、抗压、失败复盘等经历。",
+    "project": "聚焦简历/履历中的项目：技术选型、架构权衡、量化结果、个人贡献。",
+    "scenario": "聚焦情景假设题：线上事故处理、需求变更、资源不足等真实工作场景。",
+    "hr": "聚焦 HR 面：自我介绍、职业规划、离职原因、薪资沟通、反问环节。",
+    "english": "请全程使用英文出题（English interview），模拟外企/海外岗位英文面试，考察表达流畅度与专业性。",
+    "mixed": "综合技术、行为、项目、情景题，模拟真实校招/社招全流程。",
+}
+DIFFICULTY_HINTS = {
+    "easy": "全部题目为基础难度（easy）。",
+    "medium": "全部题目为中等难度（medium）。",
+    "hard": "全部题目为高难度（hard），要求深挖原理与量化细节。",
+    "mixed": "难度分布约 30% easy、50% medium、20% hard。",
+}
 
 FOLLOWUP_PROMPT = """岗位：{role}
 题目：{question}
@@ -44,7 +63,8 @@ EVALUATE_PROMPT = """岗位：{role}
   "scores": {{"content": 内容质量0-10, "logic": 逻辑表达0-10, "evidence": 证据支撑0-10, "relevance": 岗位相关性0-10}},
   "feedback": "总体反馈，2-3句",
   "highlights": ["亮点1", "亮点2"],
-  "improvements": ["改进建议1", "改进建议2"]
+  "improvements": ["改进建议1", "改进建议2"],
+  "model_answer": "针对该题目的参考示范回答（STAR 结构，3-5句，可直接学习模仿）"
 }}"""
 
 REPORT_PROMPT = """岗位：{role}
@@ -145,15 +165,21 @@ class InterviewEngine:
             return ""
 
     def generate_questions(
-        self, role: str, interview_type: str, count: int = 5
+        self,
+        role: str,
+        interview_type: str,
+        count: int = 5,
+        difficulty: str = "mixed",
     ) -> list[dict]:
-        """生成面试题。"""
+        """生成面试题。interview_type 决定题目侧重，difficulty 决定难度分布。"""
         data = _extract_json(
             self._llm(
                 SYSTEM_PROMPT,
                 GENERATE_QUESTIONS_PROMPT.format(
                     role=role or "软件工程师",
                     interview_type=interview_type,
+                    type_hint=INTERVIEW_TYPE_HINTS.get(interview_type, ""),
+                    difficulty=DIFFICULTY_HINTS.get(difficulty, DIFFICULTY_HINTS["mixed"]),
                     count=count,
                 ),
             )
@@ -177,14 +203,59 @@ class InterviewEngine:
         if result:
             return result[:count]
 
-        # 规则降级：基于岗位生成通用题库
-        templates = [
+        # 规则降级：按面试类型给通用题库
+        generic = [
             ("请做一个简短的自我介绍，突出你与「{role}」岗位相关的经历。", "behavioral", "easy"),
             ("讲一个你最有挑战的项目，你是如何定位并解决问题的？", "project", "medium"),
             ("请解释一个你熟悉的核心技术概念，并说明它在项目中的实际应用。", "technical", "medium"),
             ("如果你加入团队后发现一个线上问题，你会如何排查和处理？", "scenario", "hard"),
             ("你的职业规划是什么？为什么选择我们这个方向？", "hr", "easy"),
         ]
+        typed = {
+            "technical": [
+                ("请介绍你最熟悉的技术栈，并解释其核心原理与适用场景。", "technical", "medium"),
+                ("系统设计题：如何设计一个支撑高并发的服务？说说分层与容错。", "technical", "hard"),
+                ("讲一次你排查过的最棘手的线上/性能问题，定位过程和根因是什么？", "scenario", "medium"),
+                ("你对岗位要求中的关键技术（如数据库/中间件）理解到什么深度？", "technical", "medium"),
+                ("你通常如何保证代码质量与工程规范？", "technical", "easy"),
+            ],
+            "behavioral": [
+                ("讲一次你和同事产生分歧的经历，你是如何处理的？", "behavioral", "medium"),
+                ("描述一次你在高压/多任务并行下交付的经历。", "behavioral", "medium"),
+                ("说一次你失败的经历，你从中学到了什么？", "behavioral", "easy"),
+                ("举一个你主动推动团队改进流程或效率的例子。", "behavioral", "hard"),
+                ("你如何平衡质量与交付时间？给一个真实案例。", "behavioral", "medium"),
+            ],
+            "project": [
+                ("介绍你简历中最重要的项目：背景、你的角色、最终量化结果。", "project", "medium"),
+                ("项目中技术选型时你对比过哪些方案？为什么最终选了这个？", "project", "hard"),
+                ("这个项目里你个人（而非团队）最大的贡献是什么？", "project", "medium"),
+                ("如果让你重做这个项目，你会改进哪些设计？", "project", "medium"),
+                ("项目中最难的技术点是什么？你是如何攻克的？", "project", "hard"),
+            ],
+            "scenario": [
+                ("上线后发现严重 bug，用户在流失，你的前 30 分钟会做什么？", "scenario", "hard"),
+                ("需求评审时你发现需求不合理，你会怎么处理？", "scenario", "medium"),
+                ("排期只剩一半但需求不变，你怎么办？", "scenario", "medium"),
+                ("新入职发现团队代码质量差、无规范，你会怎么做？", "scenario", "medium"),
+                ("你负责的模块被兄弟团队投诉接口不稳定，如何解决？", "scenario", "hard"),
+            ],
+            "hr": [
+                ("请用 1 分钟做一个自我介绍。", "hr", "easy"),
+                ("你的职业规划是什么？为什么选择我们？", "hr", "easy"),
+                ("你为什么离开上一家公司/为什么想换工作？", "hr", "medium"),
+                ("你的薪资期望是多少？依据是什么？", "hr", "medium"),
+                ("你有什么想问我们的吗？（反问环节考察）", "hr", "easy"),
+            ],
+            "english": [
+                ("Please introduce yourself in English, focusing on your fit for this role.", "behavioral", "easy"),
+                ("Walk me through the most challenging project on your resume in English.", "project", "medium"),
+                ("Describe a time you disagreed with a teammate. How did you resolve it?", "behavioral", "medium"),
+                ("How do you prioritize when everything is urgent? Answer in English.", "scenario", "medium"),
+                ("What are your salary expectations and career goals? (in English)", "hr", "easy"),
+            ],
+        }
+        templates = typed.get(interview_type, generic) or generic
         return [
             {
                 "question": q.format(role=role or "目标岗位"),
@@ -255,6 +326,7 @@ class InterviewEngine:
         highlights = _string_list(data.get("highlights"))
         improvements = _string_list(data.get("improvements"))
         feedback = str(data.get("feedback", "")).strip()
+        model_answer = str(data.get("model_answer", "")).strip()
 
         # 规则降级：基于回答长度与结构化程度
         length = len(answer.strip())
@@ -277,11 +349,21 @@ class InterviewEngine:
             feedback = feedback or "回答完整，建议进一步量化成果以增强说服力。"
             highlights = highlights or ["回答结构较完整"]
 
+        if not model_answer:
+            # 离线降级：给出 STAR 答题框架提示（对齐 CoPilot Interview 的 model answer）
+            model_answer = (
+                "参考框架（STAR）：先一句概括结论；再说清背景（Situation）"
+                "与你承担的任务（Task）；重点讲你的具体行动（Action）——"
+                "技术选型、方案取舍、个人贡献；最后用量化数据收尾（Result），"
+                "例如“X 时间内将 Y 指标提升 Z%”，并做一句复盘收束。"
+            )
+
         return {
             "scores": dimensions,
             "feedback": feedback,
             "highlights": highlights,
             "improvements": improvements,
+            "model_answer": model_answer,
         }
 
     def build_report(self, role: str, turns: list[dict]) -> dict:
