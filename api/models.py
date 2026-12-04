@@ -88,6 +88,21 @@ class JobPostingCreate(BaseModel):
     internship_requirements: list[str] = []
 
 
+class JobImportRequest(BaseModel):
+    """岗位导入：粘贴 JD 文本或招聘页 URL（二选一或同时提供）。"""
+    text: str = ""
+    url: str = ""
+
+
+class LiveAssistRequest(BaseModel):
+    """实时提词：文本问题或面试官语音（二进制 base64）。"""
+    question: str = ""
+    audio_base64: str = ""
+    audio_format: str = "wav"
+    role: str = ""
+    job_id: str = ""
+
+
 # ---- MatchAnalysis ----
 
 class MatchAnalysisResponse(BaseModel):

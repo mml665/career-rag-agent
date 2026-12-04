@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { listJobs, addJob, deleteJob } from '@/api/jobs'
+import { listJobs, addJob, deleteJob, importJob } from '@/api/jobs'
 import { extractJobFile, extractJobText } from '@/api/library'
 import type { JobPosting } from '@/api/types'
 
@@ -19,6 +19,23 @@ async function loadJobs() {
   try { jobs.value = await listJobs() } catch {}
 }
 onMounted(loadJobs)
+
+const quickImportLoading = ref(false)
+const quickImportUrl = ref('')
+
+async function handleQuickImport() {
+  const url = quickImportUrl.value.trim()
+  if (!url) { ElMessage.warning('请粘贴招聘页链接'); return }
+  quickImportLoading.value = true
+  try {
+    const job = await importJob({ url })
+    ElMessage.success(`已导入岗位：${job.company} · ${job.title}，请到下方列表核对字段`)
+    quickImportUrl.value = ''
+    await loadJobs()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '导入失败，请确认链接可公开访问或改用粘贴方式')
+  } finally { quickImportLoading.value = false }
+}
 
 async function handleExtractFromText() {
   if (!form.value.raw_description.trim()) {
@@ -88,6 +105,16 @@ async function handleDelete(id: string) {
     <p>管理岗位 JD，支持上传文件或手动填写</p>
   </div>
 
+  <!-- 快速导入 -->
+  <div class="card-section">
+    <h3>快速导入（招聘页链接）</h3>
+    <div class="quick-import-row">
+      <el-input v-model="quickImportUrl" placeholder="粘贴招聘页 URL，如 https://xxx.com/job/123" clearable @keyup.enter="handleQuickImport" />
+      <el-button type="primary" :loading="quickImportLoading" @click="handleQuickImport">抓取并解析入库</el-button>
+    </div>
+    <div class="el-upload__tip">自动抓取页面正文并用大模型解析为结构化岗位；无法抓取时可在下方「添加岗位」粘贴 JD</div>
+  </div>
+
   <!-- 上传 JD -->
   <div class="card-section">
     <h3>导入 JD</h3>
@@ -153,3 +180,8 @@ async function handleDelete(id: string) {
     </el-collapse>
   </div>
 </template>
+
+<style scoped>
+.quick-import-row { display: flex; gap: 8px; }
+.quick-import-row .el-input { flex: 1; }
+</style>

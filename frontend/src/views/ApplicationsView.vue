@@ -3,7 +3,7 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listJobs, getAtsReport } from '@/api/jobs'
 import { listResumeVersions } from '@/api/resume'
-import { listApplications, addApplication, updateApplication, deleteApplication } from '@/api/applications'
+import { listApplications, addApplication, updateApplication, deleteApplication, generateCoverLetter } from '@/api/applications'
 import { listAnalyses } from '@/api/analyses'
 import { listApplicationEvents, addApplicationEvent, deleteApplicationEvent, getFollowUps } from '@/api/interviews'
 import type { JobPosting, ResumeVersion, ApplicationRecord, MatchAnalysis, ApplicationEvent, FollowUpItem, AtsReport } from '@/api/types'
@@ -20,7 +20,7 @@ const eventDialog = ref(false)
 const eventAppId = ref('')
 const eventForm = ref({ event_type: 'interview', note: '', round: 1, next_date: '', salary: '', start_date: '', deadline: '' })
 const eventTypes: Record<string, string> = {
-  status_change: '状态变更', interview: '面试轮次', follow_up: '跟进提醒', note: '备注', offer: 'Offer',
+  status_change: '状态变更', interview: '面试轮次', follow_up: '跟进提醒', cover_letter: '求职信', note: '备注', offer: 'Offer',
 }
 
 const statusLabels: Record<string, string> = {
@@ -141,6 +141,32 @@ async function handleDeleteEvent(id: string) {
   await deleteApplicationEvent(id)
   await openEvents(eventAppId.value)
 }
+
+// ---- 求职信生成 ----
+const letterDialog = ref(false)
+const letterLoading = ref(false)
+const letterData = ref({ cover_letter: '', followup_email: '' })
+const letterAppId = ref('')
+
+async function handleCoverLetter(id: string) {
+  letterAppId.value = id
+  letterDialog.value = true
+  letterLoading.value = true
+  try {
+    letterData.value = await generateCoverLetter(id)
+    ElMessage.success('求职信已生成并记录到事件时间线')
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '生成失败')
+    letterDialog.value = false
+  } finally { letterLoading.value = false }
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制到剪贴板')
+  } catch { ElMessage.warning('复制失败，请手动选择文本复制') }
+}
 </script>
 
 <template>
@@ -206,10 +232,11 @@ async function handleDeleteEvent(id: string) {
       </el-table-column>
       <el-table-column prop="submitted_at" label="投递时间" width="120" />
       <el-table-column prop="notes" label="备注" show-overflow-tooltip />
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" size="small" text @click="openEvents(row.application_id)">事件</el-button>
           <el-button type="warning" size="small" text @click="openAts(row.job_id)">ATS</el-button>
+          <el-button type="success" size="small" text @click="handleCoverLetter(row.application_id)">求职信</el-button>
           <el-button type="danger" size="small" text @click="handleDelete(row.application_id)">删除</el-button>
         </template>
       </el-table-column>
@@ -266,12 +293,30 @@ async function handleDeleteEvent(id: string) {
           <span v-if="e.payload?.round">· 第 {{ e.payload.round }} 轮</span>
           <span v-if="e.payload?.next_date">· 跟进日期 {{ e.payload.next_date }}</span>
           <span v-if="e.payload?.status">· {{ statusLabels[e.payload.status as string] || e.payload.status }}</span>
+          <span v-if="e.payload?.content">· 求职信已生成</span>
           <span v-if="e.note">：{{ e.note }}</span>
           <el-button type="danger" link size="small" @click="handleDeleteEvent(e.event_id)">删除</el-button>
         </div>
       </el-timeline-item>
     </el-timeline>
     <el-empty v-else description="暂无事件记录" :image-size="60" />
+  </el-dialog>
+
+  <!-- 求职信生成结果 -->
+  <el-dialog v-model="letterDialog" title="AI 求职信" width="680px">
+    <div v-if="letterLoading" style="text-align:center;padding:30px">正在基于岗位 JD 与你的履历证据生成求职信...</div>
+    <template v-else>
+      <h4>求职信</h4>
+      <div class="letter-body">{{ letterData.cover_letter }}</div>
+      <div style="text-align:right;margin-top:6px">
+        <el-button size="small" @click="copyText(letterData.cover_letter)">复制求职信</el-button>
+      </div>
+      <h4 style="margin-top:18px">跟进邮件草稿（投递 3 天后发送）</h4>
+      <div class="letter-body">{{ letterData.followup_email }}</div>
+      <div style="text-align:right;margin-top:6px">
+        <el-button size="small" @click="copyText(letterData.followup_email)">复制邮件</el-button>
+      </div>
+    </template>
   </el-dialog>
 
   <!-- ATS 关键词缺口报告 -->
@@ -311,4 +356,16 @@ async function handleDeleteEvent(id: string) {
 .ats-header { display: flex; justify-content: space-between; align-items: center; }
 .ats-tags { margin-bottom: 8px; }
 .ats-suggestion { font-size: 13px; color: var(--el-text-color-regular); margin: 4px 0; }
+</style>
+<style scoped>
+.letter-body {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.7;
+  background: var(--el-fill-color-light);
+  padding: 12px;
+  border-radius: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
 </style>

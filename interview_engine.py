@@ -80,6 +80,55 @@ REPORT_PROMPT = """岗位：{role}
   "hire_recommendation": "strong_hire|hire|lean_hire|no_hire"
 }}"""
 
+LIVE_ASSIST_PROMPT = """你是实时面试提词助手，候选人正在面试中，必须在几秒内给出可用的回答要点。
+目标岗位：{role}
+面试官问题：{question}
+候选人真实履历/项目资料（优先使用，不得编造）：
+{context}
+
+要求：
+- outline：3-6 条回答要点，按"结论先行 → 论据 → 量化结果"组织，每条一句话
+- key_terms：回答中应该出现的关键词或术语（4-8 个）
+- opener：一句可以直接开口说的开场白
+- warning：1 句注意事项（如避免吹嘘、需要先澄清的点），没有则空字符串
+输出 JSON：{{"outline": ["要点"], "key_terms": ["词"], "opener": "开场白", "warning": "注意事项"}}"""
+
+COVER_LETTER_PROMPT = """目标岗位：{company} {title}
+JD 要点（截取）：
+{jd_digest}
+
+候选人真实履历证据（只允许使用这些内容，不得编造）：
+{evidence}
+
+请生成求职材料，输出 JSON：
+{{
+  "cover_letter": "求职信全文（300-450 字，中文。含称呼与开头点题、2-3 段与 JD 匹配的经历论证、结尾表达意愿）",
+  "followup_email": "投递 3 天后可发送的跟进邮件草稿，格式：主题：xxx\\n\\n正文"
+}}"""
+
+
+def default_llm(system: str, user: str) -> str:
+    """项目默认 DashScope ChatOpenAI 调用，供其他模块复用。"""
+    try:
+        from langchain_openai import ChatOpenAI
+
+        model = ChatOpenAI(
+            api_key=os.getenv("DASHSCOPE_API_KEY") or os.getenv("OPENAI_API_KEY", ""),
+            base_url=os.getenv("DASHSCOPE_BASE_URL")
+            or "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model=os.getenv("OPENAI_MODEL", "glm-5.2"),
+            temperature=0.3,
+        )
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        response = model.invoke(
+            [SystemMessage(content=system), HumanMessage(content=user)]
+        )
+        return str(response.content)
+    except Exception:
+        # 离线或模型不可用时返回空串，走规则降级
+        return ""
+
 
 def _extract_json(text: str) -> dict:
     """从模型输出中提取首个 JSON 对象。"""
@@ -140,29 +189,7 @@ class InterviewEngine:
     """面试 AI 引擎。llm 可注入以进行离线测试。"""
 
     def __init__(self, llm: Callable[[str, str], str] | None = None):
-        self._llm = llm or self._default_llm
-
-    def _default_llm(self, system: str, user: str) -> str:
-        """调用项目现有的 DashScope ChatOpenAI 入口。"""
-        try:
-            from langchain_openai import ChatOpenAI
-
-            model = ChatOpenAI(
-                api_key=os.getenv("DASHSCOPE_API_KEY") or os.getenv("OPENAI_API_KEY", ""),
-                base_url=os.getenv("DASHSCOPE_BASE_URL")
-                or "https://dashscope.aliyuncs.com/compatible-mode/v1",
-                model=os.getenv("OPENAI_MODEL", "glm-5.2"),
-                temperature=0.3,
-            )
-            from langchain_core.messages import HumanMessage, SystemMessage
-
-            response = model.invoke(
-                [SystemMessage(content=system), HumanMessage(content=user)]
-            )
-            return str(response.content)
-        except Exception:
-            # 离线或模型不可用时返回空串，走规则降级
-            return ""
+        self._llm = llm or default_llm
 
     def generate_questions(
         self,
@@ -414,3 +441,83 @@ class InterviewEngine:
             "suggestions": _string_list(data.get("suggestions")),
             "hire_recommendation": str(data.get("hire_recommendation", "lean_hire")),
         }
+
+    def live_assist(self, role: str, question: str, context: str = "") -> dict:
+        """实时提词：给出可直接口述的回答要点（对标 CoPilot Interview Live Mode）。"""
+        data = _extract_json(
+            self._llm(
+                "你是实时面试提词助手。请严格输出 JSON，不要输出其他文字。",
+                LIVE_ASSIST_PROMPT.format(
+                    role=role or "软件工程师",
+                    question=question,
+                    context=context or "（无资料，请给出通用高分答题框架）",
+                ),
+            )
+        )
+        outline = _string_list(data.get("outline"))
+        opener = str(data.get("opener", "")).strip()
+        if not outline:
+            # 规则降级：STAR 要点 + 资料行提示
+            outline = [
+                "先用一句话给出结论或总括观点",
+                "说清背景与你承担的任务（Situation / Task）",
+                "重点讲具体行动：技术选型、方案取舍、个人贡献（Action）",
+                "用量化数据收尾（Result），如“X 时间内将 Y 提升 Z%”",
+            ]
+            if context:
+                material_lines = [
+                    line.strip("- ").strip()
+                    for line in context.splitlines()
+                    if line.strip().startswith("-")
+                ]
+                for line in material_lines[:3]:
+                    outline.insert(1, f"结合素材：{line[:60]}")
+        return {
+            "outline": outline,
+            "key_terms": _string_list(data.get("key_terms")),
+            "opener": opener or "这个问题我从两个层面来说：先说结论，再说依据。",
+            "warning": str(data.get("warning", "")).strip(),
+        }
+
+    def cover_letter(
+        self, company: str, title: str, jd_digest: str, evidence: str
+    ) -> dict:
+        """生成求职信与跟进邮件草稿（对标 Huntr 的求职材料生成）。"""
+        data = _extract_json(
+            self._llm(
+                "你是求职辅导专家。请严格输出 JSON，不要输出其他文字。",
+                COVER_LETTER_PROMPT.format(
+                    company=company or "贵公司",
+                    title=title or "目标岗位",
+                    jd_digest=jd_digest or "（未提供 JD，请基于岗位名称与履历证据撰写）",
+                    evidence=evidence or "（无履历证据，请给出可填空模板）",
+                ),
+            )
+        )
+        letter = str(data.get("cover_letter", "")).strip()
+        email = str(data.get("followup_email", "")).strip()
+        if not letter:
+            # 规则降级：可填空模板
+            match_lines = [
+                line.strip("- ").strip()
+                for line in evidence.splitlines()
+                if line.strip().startswith("-")
+            ]
+            match_block = "\n".join(
+                f"- {line[:80]}" for line in match_lines[:3]
+            ) or "- （此处填写与 JD 匹配的项目经历与量化结果）"
+            letter = (
+                f"尊敬的招聘负责人：\n\n"
+                f"您好！我应聘{company or '贵公司'}的{title or '该岗位'}。"
+                f"我关注贵团队在相关方向的业务积累，与我的经历高度契合：\n"
+                f"{match_block}\n\n"
+                "以上经历让我具备快速上手该岗位所需的核心能力。期待有机会进一步沟通，"
+                "随信附上我的简历，感谢您的时间。\n\n此致\n敬礼"
+            )
+        if not email:
+            email = (
+                f"主题：应聘{title or '贵司岗位'}——跟进沟通\n\n"
+                "您好，我是日前投递该岗位的候选人。想再次表达对这个机会的兴趣，"
+                "如需补充材料或安排沟通，我随时方便。期待您的回复！"
+            )
+        return {"cover_letter": letter, "followup_email": email}

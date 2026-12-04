@@ -12,3 +12,10 @@ export const updateApplication = (id: string, data: Partial<ApplicationRecord>) 
 
 export const deleteApplication = (id: string) =>
   api.delete(`/applications/${id}`)
+
+export const generateCoverLetter = (id: string) =>
+  api.post<{
+    cover_letter: string
+    followup_email: string
+    event: { event_id: string; event_type: string }
+  }>(`/applications/${id}/cover-letter`).then((r) => r.data)

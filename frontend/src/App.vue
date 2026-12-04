@@ -12,6 +12,7 @@ const navItems = [
   { path: '/applications', title: '投递记录', icon: 'Promotion' },
   { path: '/interview', title: '面试题库', icon: 'EditPen' },
   { path: '/mock-interview', title: '模拟面试', icon: 'Microphone' },
+  { path: '/live-assist', title: '实时提词器', icon: 'MagicStick' },
   { path: '/workspace', title: '求职工作台', icon: 'DataBoard' },
   { path: '/library', title: '参考资料库', icon: 'Collection' },
   { path: '/agent', title: '智能助手', icon: 'ChatDotRound' },

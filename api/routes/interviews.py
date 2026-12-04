@@ -1,5 +1,6 @@
-"""面试功能路由：题库、作答记录、AI 评估与模拟面试。"""
+"""面试功能路由：题库、作答记录、AI 评估、模拟面试与实时提词。"""
 
+import base64
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,6 +21,7 @@ from api.models import (
     MockInterviewAnswerResponse,
     MockInterviewCreate,
     MockInterviewResponse,
+    LiveAssistRequest,
     VoiceAnswerRequest,
     VoiceAnswerResponse,
     VoiceSpeakRequest,
@@ -547,3 +549,55 @@ def voice_answer_mock_interview(
         is_last=is_last,
         report=report,
     )
+
+
+# ---- 实时面试提词器（对标 CoPilot Interview Live Mode） ----
+
+@router.post("/interview/live-assist")
+def live_assist(body: LiveAssistRequest, store: CareerStore = Depends(get_career_store)):
+    """输入或说出面试官的问题，即时返回可口述的回答要点（RAG 证据支撑）。"""
+    question = body.question.strip()
+    transcript = ""
+    if body.audio_base64:
+        data_uri = body.audio_base64
+        if not data_uri.startswith("data:"):
+            data_uri = make_data_uri(
+                base64.b64decode(body.audio_base64), body.audio_format
+            )
+        transcript = _voice_engine.transcribe(data_uri).strip()
+        if transcript and not question:
+            question = transcript
+    if not question:
+        raise HTTPException(status_code=400, detail="请输入或说出面试官的问题。")
+
+    role = body.role
+    if not role and body.job_id:
+        job = next(
+            (j for j in store.list_job_postings() if j.job_id == body.job_id), None
+        )
+        role = job.title if job else ""
+
+    # 证据上下文：履历证据 + 资料库 RAG 检索
+    context = _evidence_context(store)
+    rag_sources: list[dict] = []
+    try:
+        from api.deps import get_rag_assistant
+
+        rag = get_rag_assistant()
+        for item in rag.search(question, top_k=4):
+            if item.get("accepted"):
+                rag_sources.append(
+                    {
+                        "source": item.get("source"),
+                        "section": item.get("section_title"),
+                        "score": item.get("score"),
+                    }
+                )
+                content = str(item.get("content", ""))[:200].replace("\n", " ")
+                context += f"\n- [资料·{item.get('source')}] {content}"
+    except Exception:
+        # 资料库不可用时仅用履历证据，不阻塞提词
+        pass
+
+    outline = _engine.live_assist(role, question, context)
+    return {"question": question, "transcript": transcript, "sources": rag_sources, **outline}

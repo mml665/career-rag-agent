@@ -189,7 +189,9 @@ class InterviewStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.list_application_events("app1")), 1)
 
 
-class InterviewApiTests(unittest.TestCase):
+class InterviewApiTestBase(unittest.TestCase):
+    """API 测试夹具：临时库 + 离线引擎 + 依赖覆盖。"""
+
     def setUp(self):
         self.tmp = Path(tempfile.gettempdir()) / "career_interview_api_test.db"
         if self.tmp.exists():
@@ -212,6 +214,7 @@ class InterviewApiTests(unittest.TestCase):
         if self.tmp.exists():
             self.tmp.unlink()
 
+class InterviewApiTests(InterviewApiTestBase):
     def test_health(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
@@ -329,6 +332,150 @@ class InterviewApiTests(unittest.TestCase):
 
         missing = self.client.get("/api/jobs/not-exist/ats-report")
         self.assertEqual(missing.status_code, 404)
+
+# ---- P1 对齐：岗位导入 / 实时提词 / 求职信 ----
+
+
+class JobImportTests(InterviewApiTestBase):
+    def test_strip_html(self):
+        from job_import import strip_html
+
+        html = "<html><head><style>p{color:red}</style></head><body><h1>AI工程师</h1><p>熟悉 Python 与 RAG</p><script>var x=1;</script></body></html>"
+        text = strip_html(html)
+        self.assertIn("AI工程师", text)
+        self.assertIn("熟悉 Python 与 RAG", text)
+        self.assertNotIn("var x", text)
+        self.assertNotIn("color:red", text)
+
+    def test_heuristic_parse(self):
+        from job_import import _heuristic_parse
+
+        jd = "某科技公司招聘\nAI算法工程师\n岗位职责：负责大模型应用\n任职要求：\n熟悉 Python，掌握 RAG 架构\n了解向量数据库"
+        parsed = _heuristic_parse(jd)
+        self.assertIn("工程师", parsed["title"])
+        self.assertTrue(parsed["required_skills"])
+        self.assertEqual(parsed["raw_description"], jd)
+
+    def test_parse_jd_text_fallback_with_empty_llm(self):
+        from job_import import parse_jd_text
+
+        parsed = parse_jd_text(
+            "高级后端开发工程师\n职责：负责服务端开发\n要求：熟悉 Go 语言与 MySQL",
+            llm=lambda system, user: "",
+        )
+        self.assertTrue(parsed["title"])
+        self.assertTrue(parsed["raw_description"])
+        self.assertTrue(parsed["company"])
+
+    def test_parse_jd_text_with_llm(self):
+        from job_import import parse_jd_text
+
+        llm_output = '{"company": "示例科技", "title": "RAG工程师", "location": "北京", "raw_description": "负责RAG系统", "required_skills": ["Python"], "preferred_skills": ["LangChain"]}'
+        parsed = parse_jd_text("任意原文", llm=lambda system, user: llm_output)
+        self.assertEqual(parsed["company"], "示例科技")
+        self.assertEqual(parsed["required_skills"], ["Python"])
+
+    def test_import_job_api(self):
+        response = self.client.post(
+            "/api/jobs/import",
+            json={"text": "AI产品工程师招聘\n职责：负责智能体产品研发\n要求：熟悉 Python、RAG 与向量检索"},
+        )
+        self.assertEqual(response.status_code, 200)
+        job = response.json()
+        self.assertTrue(job["job_id"])
+        self.assertTrue(job["title"])
+        self.assertIn("工程师", job["title"])
+        self.assertTrue(job["company"])
+
+    def test_import_job_api_requires_input(self):
+        response = self.client.post("/api/jobs/import", json={})
+        self.assertEqual(response.status_code, 400)
+
+
+class LiveAssistTests(InterviewApiTestBase):
+    def test_live_assist_fallback(self):
+        engine = InterviewEngine(llm=lambda system, user: "")
+        result = engine.live_assist("AI工程师", "介绍一下你的项目经验", "- [项目] RAG 检索系统，召回率提升 30%")
+        self.assertGreaterEqual(len(result["outline"]), 3)
+        self.assertTrue(result["opener"])
+
+    def test_live_assist_with_llm(self):
+        def fake_llm(system, user):
+            self.assertIn("提词", system)
+            self.assertIn("介绍一下你自己", user)
+            return '{"outline": ["结论：我适合这个岗位", "论据：三年后端经验"], "key_terms": ["微服务"], "opener": "好的。", "warning": "控制时长"}'
+
+        engine = InterviewEngine(llm=fake_llm)
+        result = engine.live_assist("后端工程师", "介绍一下你自己")
+        self.assertEqual(result["outline"][0], "结论：我适合这个岗位")
+        self.assertEqual(result["key_terms"], ["微服务"])
+        self.assertEqual(result["warning"], "控制时长")
+
+    def test_live_assist_api(self):
+        import api.deps as deps_module
+
+        class _StubRag:
+            def search(self, question, top_k=4):
+                return []
+
+        original = deps_module.get_rag_assistant
+        deps_module.get_rag_assistant = lambda: _StubRag()
+        try:
+            response = self.client.post(
+                "/api/interview/live-assist",
+                json={"question": "讲一个你解决过的复杂 bug", "role": "后端工程师"},
+            )
+        finally:
+            deps_module.get_rag_assistant = original
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["question"], "讲一个你解决过的复杂 bug")
+        self.assertGreaterEqual(len(data["outline"]), 3)
+
+    def test_live_assist_api_requires_question(self):
+        response = self.client.post("/api/interview/live-assist", json={})
+        self.assertEqual(response.status_code, 400)
+
+
+class CoverLetterTests(InterviewApiTestBase):
+    def test_cover_letter_fallback(self):
+        engine = InterviewEngine(llm=lambda system, user: "")
+        result = engine.cover_letter("示例科技", "AI工程师", "负责大模型应用", "- [项目] RAG 系统，召回率 +30%")
+        self.assertIn("AI工程师", result["cover_letter"])
+        self.assertIn("RAG", result["cover_letter"])
+        self.assertIn("主题", result["followup_email"])
+
+    def test_cover_letter_with_llm(self):
+        def fake_llm(system, user):
+            return '{"cover_letter": "尊敬的招聘负责人：您好。", "followup_email": "主题：跟进\\n正文"}'
+
+        engine = InterviewEngine(llm=fake_llm)
+        result = engine.cover_letter("A公司", "后端", "", "")
+        self.assertTrue(result["cover_letter"].startswith("尊敬"))
+        self.assertIn("跟进", result["followup_email"])
+
+    def test_cover_letter_api(self):
+        job = self.client.post(
+            "/api/jobs",
+            json={"company": "示例科技", "title": "AI工程师", "raw_description": "负责大模型应用开发"},
+        ).json()
+        app = self.client.post(
+            "/api/applications", json={"job_id": job["job_id"], "status": "planned"}
+        ).json()
+
+        response = self.client.post(f"/api/applications/{app['application_id']}/cover-letter")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["cover_letter"])
+        self.assertIn("主题", data["followup_email"])
+
+        events = self.client.get(f"/api/applications/{app['application_id']}/events").json()
+        self.assertTrue(any(e["event_type"] == "cover_letter" for e in events))
+
+    def test_cover_letter_api_404(self):
+        response = self.client.post("/api/applications/not-exist/cover-letter")
+        self.assertEqual(response.status_code, 404)
+
 
 
 if __name__ == "__main__":

@@ -1,11 +1,12 @@
-"""岗位路由：JD 管理 + ATS 关键词缺口报告（对标 Jobscan/Teal）。"""
+"""岗位路由：JD 管理 + 岗位导入 + ATS 关键词缺口报告（对标 Jobscan/Teal）。"""
 
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
 
+import job_import
 from api.deps import get_career_store
-from api.models import JobPostingCreate, JobPostingResponse
+from api.models import JobImportRequest, JobPostingCreate, JobPostingResponse
 from career_store import CareerStore
 
 router = APIRouter()
@@ -19,6 +20,38 @@ def list_jobs(store: CareerStore = Depends(get_career_store)):
 @router.post("/jobs", response_model=JobPostingResponse)
 def add_job(body: JobPostingCreate, store: CareerStore = Depends(get_career_store)):
     return store.add_job_posting(**body.model_dump())
+
+
+@router.post("/jobs/import", response_model=JobPostingResponse)
+def import_job(body: JobImportRequest, store: CareerStore = Depends(get_career_store)):
+    """粘贴 JD 或贴招聘页 URL，解析为结构化岗位并入库。"""
+    text = body.text.strip()
+    source_url = body.url.strip()
+    if source_url:
+        try:
+            fetched = job_import.fetch_url_text(source_url)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"抓取网页失败：{exc}")
+        if not fetched.strip():
+            raise HTTPException(status_code=400, detail="网页未能提取到正文内容。")
+        text = f"{fetched}\n\n{text}".strip() if text else fetched
+    if not text:
+        raise HTTPException(status_code=400, detail="请提供 JD 文本或招聘页 URL。")
+
+    try:
+        parsed = job_import.parse_jd_text(text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return store.add_job_posting(
+        company=parsed["company"],
+        title=parsed["title"],
+        location=parsed["location"],
+        raw_description=parsed["raw_description"],
+        source_url=source_url,
+        required_skills=parsed["required_skills"],
+        preferred_skills=parsed["preferred_skills"],
+    )
 
 
 @router.delete("/jobs/{job_id}")

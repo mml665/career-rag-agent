@@ -58,6 +58,7 @@ APPLICATION_EVENT_TYPES = {
     "status_change": "状态变更",
     "interview": "面试轮次",
     "follow_up": "跟进提醒",
+    "cover_letter": "求职信",
     "note": "备注",
     "offer": "Offer",
 }

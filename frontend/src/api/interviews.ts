@@ -156,3 +156,19 @@ export const importData = (file: File) => {
     '/workspace/import', form, { headers: { 'Content-Type': 'multipart/form-data' } },
   ).then((r) => r.data)
 }
+
+export const liveAssist = (data: {
+  question?: string
+  audio_base64?: string
+  audio_format?: string
+  role?: string
+  job_id?: string
+}) => api.post<{
+  question: string
+  transcript: string
+  outline: string[]
+  key_terms: string[]
+  opener: string
+  warning: string
+  sources: Array<{ source: string; section: string; score: number }>
+}>('/interview/live-assist', data).then((r) => r.data)
