@@ -18,3 +18,6 @@ nexusai/
 # 构建与缓存
 *.egg-info/
 .coverage
+
+# RAG 本地参考资料（含个人面试复盘，不入库）
+面试问答/
