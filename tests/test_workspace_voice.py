@@ -64,10 +64,39 @@ class VoiceEngineTests(unittest.TestCase):
         self.assertEqual(result.text, "转写内容")
         self.assertFalse(result.has_audio)
 
-    def test_transcribe(self):
+    def test_transcribe_falls_back_to_omni(self):
         client = FakeClient([FakeDelta("我的项目用了RAG")])
         text = VoiceEngine(client=client).transcribe("data:audio/wav;base64,xxx")
         self.assertEqual(text, "我的项目用了RAG")
+
+    def test_transcribe_prefers_asr_when_available(self):
+        calls = {"asr": 0}
+
+        engine = VoiceEngine(client=FakeClient([FakeDelta("不应走 omni")]))
+        engine._transcribe_asr = lambda raw, mime, model: calls.__setitem__("asr", calls["asr"] + 1) or "ASR识别结果"
+        text = engine.transcribe(make_data_uri(b"RIFF...."))
+        self.assertEqual(text, "ASR识别结果")
+        self.assertEqual(calls["asr"], 1)
+
+    def test_transcribe_webm_skips_asr(self):
+        calls = {"asr": 0}
+
+        engine = VoiceEngine(client=FakeClient([FakeDelta("omni兜底")]))
+        engine._transcribe_asr = lambda raw, mime, model: calls.__setitem__("asr", calls["asr"] + 1) or "不该被调用"
+        text = engine.transcribe("data:audio/webm;base64,xxx")
+        self.assertEqual(text, "omni兜底")
+        self.assertEqual(calls["asr"], 0)
+
+    def test_asr_format_mapping(self):
+        f = VoiceEngine._asr_format
+        self.assertEqual(f("audio/wav"), "wav")
+        self.assertEqual(f("audio/mpeg"), "mp3")
+        self.assertEqual(f("audio/unknown"), "wav")
+
+    def test_decode_data_uri(self):
+        raw = VoiceEngine._decode_data_uri(make_data_uri(b"abc123"))
+        self.assertEqual(raw, b"abc123")
+        self.assertEqual(VoiceEngine._decode_data_uri("bad-uri"), b"")
 
     def test_degraded_on_error(self):
         class BrokenClient:

@@ -37,13 +37,43 @@ const audioSupported = typeof window !== 'undefined' && !!navigator.mediaDevices
 let mediaRecorder: MediaRecorder | null = null
 let audioChunks: Blob[] = []
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '')
-    reader.onerror = reject
-    reader.readAsDataURL(blob)
-  })
+/** 把录音 blob（webm/opus 等）解码重采样为 16kHz 单声道 WAV，供后端 ASR 模型使用 */
+async function blobToWavBase64(blob: Blob): Promise<string> {
+  const arrayBuffer = await blob.arrayBuffer()
+  const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
+  try {
+    const decoded = await ctx.decodeAudioData(arrayBuffer)
+    // 任意声道混为单声道，重采样到 16kHz
+    const targetRate = 16000
+    const frames = Math.ceil((decoded.duration * decoded.sampleRate))
+    const channelData = decoded.getChannelData(0)
+    const ratio = decoded.sampleRate / targetRate
+    const outFrames = Math.ceil(frames / ratio)
+    const pcm = new Int16Array(outFrames)
+    for (let i = 0; i < outFrames; i++) {
+      const srcIdx = Math.min(Math.floor(i * ratio), frames - 1)
+      const v = Math.max(-1, Math.min(1, channelData[srcIdx]))
+      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff
+    }
+    // 拼 WAV 头
+    const buf = new ArrayBuffer(44 + pcm.length * 2)
+    const view = new DataView(buf)
+    const writeStr = (offset: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i)) }
+    writeStr(0, 'RIFF'); view.setUint32(4, 36 + pcm.length * 2, true); writeStr(8, 'WAVE')
+    writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
+    view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true)
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true)
+    writeStr(36, 'data'); view.setUint32(40, pcm.length * 2, true)
+    new Int16Array(buf, 44).set(pcm)
+    // 分块转 Base64，避免大数组 spread 栈溢出
+    const bytes = new Uint8Array(buf)
+    let bin = ''
+    const step = 0x8000
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + step))
+    }
+    return btoa(bin)
+  } finally { ctx.close() }
 }
 
 function playAudio(base64: string) {
@@ -82,8 +112,8 @@ async function toggleRecord() {
     mediaRecorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop())
       if (!audioChunks.length || !active.value) return
-      const blob = new Blob(audioChunks, { type: 'audio/wav' })
-      const base64 = await blobToBase64(blob)
+      const rawBlob = new Blob(audioChunks)
+      const base64 = await blobToWavBase64(rawBlob).catch(() => '')
       submitting.value = true
       try {
         const res = await voiceAnswerMock(active.value.interview_id, {

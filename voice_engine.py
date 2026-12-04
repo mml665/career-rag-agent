@@ -17,8 +17,10 @@ import os
 from dataclasses import dataclass, field
 
 DEFAULT_VOICE_MODEL = "qwen3.5-omni-plus"
+DEFAULT_ASR_MODEL = "qwen-audio-3.1-asr-flash-streaming"
 DEFAULT_VOICE = "Tina"
 DATA_URI_PREFIX = "data:audio/wav;base64,"
+_ASR_CHUNK_BYTES = 9600  # 320 帧 @16k 16bit 单声道
 
 
 @dataclass
@@ -145,6 +147,91 @@ class VoiceEngine:
         )
 
     def transcribe(self, audio_data_uri: str, prompt: str = "请转写这段面试回答的原始文字") -> str:
-        """仅做语音转文字。"""
+        """语音转文字：优先走 ASR 流式识别模型，失败时回退 Omni 全模态。"""
+        asr_model = os.getenv("ASR_MODEL", DEFAULT_ASR_MODEL)
+        mime = audio_data_uri.split(";")[0].split(":")[1] if ":" in audio_data_uri else ""
+        if asr_model and mime != "audio/webm":
+            raw = self._decode_data_uri(audio_data_uri)
+            if raw:
+                text = self._transcribe_asr(raw, mime=mime, model=asr_model)
+                if text:
+                    return text
+        return self._transcribe_omni(audio_data_uri, prompt)
+
+    @staticmethod
+    def _decode_data_uri(data_uri: str) -> bytes:
+        try:
+            payload = data_uri.split(",", 1)[1]
+            return base64.b64decode(payload)
+        except Exception:
+            return b""
+
+    @staticmethod
+    def _asr_format(mime: str) -> str:
+        """从 data URI 的 MIME 推断 DashScope ASR 的音频格式。"""
+        mapping = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/mp3": "mp3"}
+        return mapping.get(mime, "wav")
+
+    def _transcribe_asr(self, raw: bytes, mime: str, model: str) -> str:
+        """DashScope 原生 WebSocket 流式识别（qwen-audio-3.1-asr-* 专用协议）。"""
+        try:
+            import time
+
+            from dashscope.audio.asr import Recognition, RecognitionCallback
+
+            texts: list[str] = []
+
+            class _CB(RecognitionCallback):
+                def on_open(self):
+                    pass
+
+                def on_close(self):
+                    pass
+
+                def on_complete(self):
+                    pass
+
+                def on_error(self, message):
+                    logging.getLogger(__name__).warning(
+                        "ASR 识别失败：%s %s",
+                        getattr(message, "code", "?"),
+                        getattr(message, "message", ""),
+                    )
+
+                def on_event(self, result):
+                    sentence = result.get_sentence()
+                    if not sentence:
+                        return
+                    items = sentence if isinstance(sentence, list) else [sentence]
+                    for item in items:
+                        text = (item or {}).get("text", "")
+                        # 只收完整句（有结束时间），避免中间结果重复
+                        if text and (item or {}).get("end_time") is not None:
+                            texts.append(text)
+
+            rec = Recognition(
+                model=model,
+                format=self._asr_format(mime),
+                sample_rate=16000,
+                api_key=os.getenv("DASHSCOPE_API_KEY") or "",
+                callback=_CB(),
+            )
+            rec.start()
+            for i in range(0, len(raw), _ASR_CHUNK_BYTES):
+                rec.send_audio_frame(raw[i : i + _ASR_CHUNK_BYTES])
+                time.sleep(0.01)
+            time.sleep(1.0)
+            rec.stop()
+            time.sleep(0.5)
+            return "".join(texts).strip()
+        except ImportError:
+            logging.getLogger(__name__).warning("未安装 dashscope SDK，ASR 不可用，回退 Omni 转写。")
+            return ""
+        except Exception as exc:
+            logging.getLogger(__name__).warning("ASR 通道异常，回退 Omni 转写：%s", exc)
+            return ""
+
+    def _transcribe_omni(self, audio_data_uri: str, prompt: str) -> str:
+        """Omni 全模态兜底转写。"""
         result = self.ask(prompt, audio_data_uri=audio_data_uri, with_audio=False)
         return result.text
