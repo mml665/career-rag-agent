@@ -875,16 +875,19 @@ class RagAssistant:
             if rrf_key not in vector_score_map:
                 vector_score_map[rrf_key] = 0.0
 
-        # Sort by RRF score (RRF 只负责排序)
+        # Sort by RRF score (RRF 只负责排序)，返回真实向量分数，避免展示 RRF 归一化分数
         sorted_keys = sorted(rrf_scores.keys(), key=lambda k: rrf_scores[k], reverse=True)
-        scored_docs = [(doc_map[key], rrf_scores[key]) for key in sorted_keys[:k]]
+        scored_docs = [
+            (doc_map[key], vector_score_map.get(key, 0.0))
+            for key in sorted_keys[:k]
+        ]
 
-        # Apply threshold — 用原始向量分数过滤，不用 RRF 归一化分数
+        # Apply threshold — 用原始向量分数过滤
         if apply_threshold:
             scored_docs = [
-                (doc, vector_score_map.get(doc.page_content, 0.0))
-                for doc, _score in scored_docs
-                if vector_score_map.get(doc.page_content, 0.0) >= self.config.min_relevance_score
+                (doc, score)
+                for doc, score in scored_docs
+                if score >= self.config.min_relevance_score
             ]
 
         # Apply rerank if enabled
